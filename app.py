@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import html
 import io
 import json
 import random
@@ -35,8 +36,10 @@ st.markdown(
         div[data-baseweb="select"] > div { background-color: #ffffff; border-radius: 8px; }
         div[data-testid="stButton"] > button { border-radius: 8px; font-weight: 600; width: 100%; }
         .status-box { background: #ffffff; padding: 20px; border-radius: 12px; border: 1px solid #dcdde1; margin-bottom: 20px; text-align: center;}
-        .big-name { font-size: 2.5rem; font-weight: 800; color: #2e86de; margin: 10px 0; }
-        .profile-box { background: #f8f9fa; padding: 14px 18px; border-radius: 10px; border: 1px solid #e1e4e8; text-align: left; margin-top: 14px; }
+        .big-name { font-size: 2.5rem; font-weight: 800; color: #2e86de; margin: 10px 0; word-break: break-word; }
+        .allergy-box { background: #fff8e6; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #f39c12; text-align: left; margin-top: 14px; word-break: break-word; overflow-wrap: anywhere; color: #7d4e00; }
+        .profile-box { background: #f8f9fa; padding: 14px 18px; border-radius: 10px; border: 1px solid #e1e4e8; text-align: left; margin-top: 10px; word-break: break-word; overflow-wrap: anywhere; }
+        .note-scroll-box { background: #ffffff; padding: 12px 14px; border-radius: 8px; border: 1px solid #dce1e7; margin-top: 6px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; text-align: left; line-height: 1.6; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -307,22 +310,34 @@ with tab_player:
                             st.error("รหัสไม่ถูกต้อง")
 
             if st.session_state.get("verified_user") == selected_name and get_bkk_time().timestamp() <= float(st.session_state.get("verified_until", 0)):
+                def _format_safe_html(val):
+                    raw = (val or "").strip() or "-"
+                    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+                    return html.escape(normalized).replace("\n", "<br>")
+
                 target = result_lookup[selected_name]["Monito"]
                 target_profile = master_profile_lookup.get(target, {})
-                favs = target_profile.get("Favorites") or "-"
-                note = target_profile.get("Note_To_Monito") or "-"
+                safe_target_label = html.escape(name_to_label.get(target, target))
+                safe_food_res = _format_safe_html(target_profile.get("Food_Restriction"))
+                safe_favs = _format_safe_html(target_profile.get("Favorites"))
+                safe_note = _format_safe_html(target_profile.get("Note_To_Monito"))
 
-                st.markdown(f"""
-                    <div class="status-box" style="border-color:#2e86de;">
-                        <p style="margin:0; font-size:1.2rem;">🎉 บัดดี้ของคุณคือ...</p>
-                        <div class="big-name">{name_to_label.get(target, target)}</div>
-                        <div class="profile-box">
-                            <p style="margin:4px 0;"><b>💛 ของที่ชอบ:</b> {favs}</p>
-                            <p style="margin:4px 0;"><b>💌 สิ่งที่อยากบอกโมนิโต้:</b> {note}</p>
-                        </div>
-                        <p style="color:#e74c3c; font-size:0.9rem; margin-top:12px;">(อย่าลืมซ่อนผลก่อนส่งเครื่องให้คนอื่น)</p>
-                    </div>
-                """, unsafe_allow_html=True)
+                card_html = (
+                    '<div class="status-box" style="border-color:#2e86de;">'
+                    '<p style="margin:0; font-size:1.2rem;">🎉 บัดดี้ของคุณคือ...</p>'
+                    f'<div class="big-name">{safe_target_label}</div>'
+                    '<div class="allergy-box">'
+                    f'<p style="margin:0;"><b>⚠️ ข้อจำกัดด้านอาหาร / สิ่งที่แพ้:</b><br>{safe_food_res}</p>'
+                    '</div>'
+                    '<div class="profile-box">'
+                    f'<p style="margin:0 0 10px 0;"><b>❤️ ของที่ชอบ:</b><br>{safe_favs}</p>'
+                    '<p style="margin:0;"><b>💌 สิ่งที่อยากบอกโมนิโต้:</b></p>'
+                    f'<div class="note-scroll-box">{safe_note}</div>'
+                    '</div>'
+                    '<p style="color:#e74c3c; font-size:0.9rem; margin-top:12px;">(อย่าลืมซ่อนผลก่อนส่งเครื่องให้คนอื่น)</p>'
+                    '</div>'
+                )
+                st.markdown(card_html, unsafe_allow_html=True)
                 st.button("🙈 ซ่อนผลและออกจากระบบ", on_click=clear_player_state, use_container_width=True, type="primary")
 
 # ----------------- TAB 2: ADMIN -----------------
