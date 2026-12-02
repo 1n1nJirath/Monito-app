@@ -38,8 +38,9 @@ st.markdown(
         .status-box { background: #ffffff; padding: 20px; border-radius: 12px; border: 1px solid #dcdde1; margin-bottom: 20px; text-align: center;}
         .big-name { font-size: 2.5rem; font-weight: 800; color: #2e86de; margin: 10px 0; word-break: break-word; }
         .allergy-box { background: #fff8e6; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #f39c12; text-align: left; margin-top: 14px; word-break: break-word; overflow-wrap: anywhere; color: #7d4e00; }
-        .profile-box { background: #f8f9fa; padding: 14px 18px; border-radius: 10px; border: 1px solid #e1e4e8; text-align: left; margin-top: 10px; word-break: break-word; overflow-wrap: anywhere; }
-        .note-scroll-box { background: #ffffff; padding: 12px 14px; border-radius: 8px; border: 1px solid #dce1e7; margin-top: 6px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; text-align: left; line-height: 1.6; }
+        .fav-box { background: #fff0f5; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #e84393; text-align: left; margin-top: 10px; word-break: break-word; overflow-wrap: anywhere; color: #5b1837; }
+        .note-box { background: #f0f6ff; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #2e86de; text-align: left; margin-top: 10px; word-break: break-word; overflow-wrap: anywhere; color: #1b3b5f; }
+        .note-scroll-box { background: #ffffff; padding: 12px 14px; border-radius: 8px; border: 1px solid #d0deee; margin-top: 8px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; text-align: left; line-height: 1.6; color: #2c3e50; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -204,6 +205,40 @@ def display_label(row):
     base = f"{row['Name']} ({row['Dept']} #{row['Year']})"
     return f"{base} [{role}]" if role else base
 
+def format_safe_html(val):
+    """Escape HTML และแปลง newline เป็น <br> ป้องกัน Markdown ตัดจบ HTML block"""
+    raw = (val or "").strip() or "-"
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    return html.escape(normalized).replace("\n", "<br>")
+
+def build_buddy_card_html(target_name, label_map, profile_map, is_demo=False):
+    """สร้าง HTML การ์ดข้อมูลบัดดี้แบบแยก 3 กล่อง (ข้อจำกัดอาหาร / ของที่ชอบ / โน้ต)"""
+    target_profile = profile_map.get(target_name, {})
+    safe_target_label = html.escape(label_map.get(target_name, target_name))
+    safe_food_res = format_safe_html(target_profile.get("Food_Restriction"))
+    safe_favs = format_safe_html(target_profile.get("Favorites"))
+    safe_note = format_safe_html(target_profile.get("Note_To_Monito"))
+    header_text = "🧪 [DEMO] ตัวอย่างหน้าจอเมื่อจับได้..." if is_demo else "🎉 บัดดี้ของคุณคือ..."
+    footer_html = "" if is_demo else '<p style="color:#e74c3c; font-size:0.9rem; margin-top:14px;">(อย่าลืมซ่อนผลก่อนส่งเครื่องให้คนอื่น)</p>'
+
+    return (
+        '<div class="status-box" style="border-color:#2e86de;">'
+        f'<p style="margin:0; font-size:1.2rem;">{header_text}</p>'
+        f'<div class="big-name">{safe_target_label}</div>'
+        '<div class="allergy-box">'
+        f'<p style="margin:0;"><b>⚠️ ข้อจำกัดด้านอาหาร / สิ่งที่แพ้:</b><br>{safe_food_res}</p>'
+        '</div>'
+        '<div class="fav-box">'
+        f'<p style="margin:0;"><b>❤️ ของที่ชอบ:</b><br>{safe_favs}</p>'
+        '</div>'
+        '<div class="note-box">'
+        '<p style="margin:0;"><b>💌 สิ่งที่อยากบอกโมนิโต้:</b></p>'
+        f'<div class="note-scroll-box">{safe_note}</div>'
+        '</div>'
+        f'{footer_html}'
+        '</div>'
+    )
+
 # --- Event Settings ---
 cfg = config_values(df_config)
 EVENT_NAME = cfg.get("event_name", "Monito AnurakSciCU")
@@ -310,34 +345,11 @@ with tab_player:
                             st.error("รหัสไม่ถูกต้อง")
 
             if st.session_state.get("verified_user") == selected_name and get_bkk_time().timestamp() <= float(st.session_state.get("verified_until", 0)):
-                def _format_safe_html(val):
-                    raw = (val or "").strip() or "-"
-                    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
-                    return html.escape(normalized).replace("\n", "<br>")
-
                 target = result_lookup[selected_name]["Monito"]
-                target_profile = master_profile_lookup.get(target, {})
-                safe_target_label = html.escape(name_to_label.get(target, target))
-                safe_food_res = _format_safe_html(target_profile.get("Food_Restriction"))
-                safe_favs = _format_safe_html(target_profile.get("Favorites"))
-                safe_note = _format_safe_html(target_profile.get("Note_To_Monito"))
-
-                card_html = (
-                    '<div class="status-box" style="border-color:#2e86de;">'
-                    '<p style="margin:0; font-size:1.2rem;">🎉 บัดดี้ของคุณคือ...</p>'
-                    f'<div class="big-name">{safe_target_label}</div>'
-                    '<div class="allergy-box">'
-                    f'<p style="margin:0;"><b>⚠️ ข้อจำกัดด้านอาหาร / สิ่งที่แพ้:</b><br>{safe_food_res}</p>'
-                    '</div>'
-                    '<div class="profile-box">'
-                    f'<p style="margin:0 0 10px 0;"><b>❤️ ของที่ชอบ:</b><br>{safe_favs}</p>'
-                    '<p style="margin:0;"><b>💌 สิ่งที่อยากบอกโมนิโต้:</b></p>'
-                    f'<div class="note-scroll-box">{safe_note}</div>'
-                    '</div>'
-                    '<p style="color:#e74c3c; font-size:0.9rem; margin-top:12px;">(อย่าลืมซ่อนผลก่อนส่งเครื่องให้คนอื่น)</p>'
-                    '</div>'
+                st.markdown(
+                    build_buddy_card_html(target, name_to_label, master_profile_lookup),
+                    unsafe_allow_html=True,
                 )
-                st.markdown(card_html, unsafe_allow_html=True)
                 st.button("🙈 ซ่อนผลและออกจากระบบ", on_click=clear_player_state, use_container_width=True, type="primary")
 
 # ----------------- TAB 2: ADMIN -----------------
@@ -576,11 +588,47 @@ with tab_admin:
                 st.info("ยังไม่มีการสุ่มผล")
 
             st.divider()
-            st.markdown("### 🔎 ค้นหาผล (กรณีเด็กลืมบัดดี้)")
-            admin_search = st.selectbox("ค้นหาชื่อผู้จับ", options=[""] + (df_result["Name"].tolist() if result_exists else []), format_func=lambda v: "-- เลือกชื่อ --" if v == "" else name_to_label.get(v, v))
-            if admin_search and result_exists:
-                target = df_result.set_index("Name").to_dict(orient="index")[admin_search]["Monito"]
-                st.success(f"{name_to_label.get(admin_search, admin_search)} จับได้ ➡️ {name_to_label.get(target, target)}")
+            st.markdown("### 🔎 ค้นหาผล (ไปข้างหน้า & ย้อนกลับ)")
+            sc1, sc2 = st.columns(2)
+            with sc1:
+                admin_search = st.selectbox(
+                    "ผู้จับ ➡️ จับได้ใคร?",
+                    options=[""] + (df_result["Name"].tolist() if result_exists else []),
+                    format_func=lambda v: "-- เลือกผู้จับ --" if v == "" else name_to_label.get(v, v),
+                    key="admin_forward_search",
+                )
+                if admin_search and result_exists:
+                    target = df_result.set_index("Name").to_dict(orient="index")[admin_search]["Monito"]
+                    st.success(f"**{name_to_label.get(admin_search, admin_search)}** จับได้ ➡️ **{name_to_label.get(target, target)}**")
+            with sc2:
+                admin_reverse_search = st.selectbox(
+                    "เป้าหมาย ⬅️ ใครจับได้คนนี้?",
+                    options=[""] + (df_result["Name"].tolist() if result_exists else []),
+                    format_func=lambda v: "-- เลือกชื่อเป้าหมาย --" if v == "" else name_to_label.get(v, v),
+                    key="admin_reverse_search",
+                )
+                if admin_reverse_search and result_exists:
+                    givers = df_result.loc[df_result["Monito"] == admin_reverse_search, "Name"].tolist()
+                    if givers:
+                        giver_labels = ", ".join(name_to_label.get(g, g) for g in givers)
+                        st.info(f"คนที่จับได้ **{name_to_label.get(admin_reverse_search, admin_reverse_search)}** คือ ➡️ **{giver_labels}**")
+                    else:
+                        st.warning("ไม่พบผู้ที่จับได้คนนี้")
+
+            st.divider()
+            st.markdown("### 👀 ทดลองดูหน้าจอผลลัพธ์ (Admin Demo Preview)")
+            st.caption("จำลองมุมมองการ์ดบัดดี้ที่ผู้เล่นจะเห็น (ใช้เช็กการแสดงผลข้อความยาว/ข้อจำกัดอาหารได้แม้ยังไม่สุ่มผล)")
+            demo_target = st.selectbox(
+                "เลือกชื่อตัวอย่าง (จำลองว่าจับได้คนนี้)",
+                options=[""] + df_master["Name"].tolist(),
+                format_func=lambda v: "-- เลือกชื่อเพื่อดูตัวอย่างการ์ด --" if v == "" else name_to_label.get(v, v),
+                key="admin_demo_preview_select",
+            )
+            if demo_target:
+                st.markdown(
+                    build_buddy_card_html(demo_target, name_to_label, master_profile_lookup, is_demo=True),
+                    unsafe_allow_html=True,
+                )
 
         # ----- ตั้งค่าระบบ -----
         with sub_tab3:
