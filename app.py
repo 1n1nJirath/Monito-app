@@ -202,7 +202,7 @@ def clear_player_state():
 
 def display_label(row):
     role = clean_cell(row.get("Role", ""))
-    base = f"{row['Name']} ({row['Dept']} #{row['Year']})"
+    base = row["Name"]
     return f"{base} [{role}]" if role else base
 
 def format_safe_html(val):
@@ -255,7 +255,13 @@ for col in ["Name", "Dept", "Year"] + OPTIONAL_MASTER_COLUMNS:
     df_master[col] = df_master[col].map(clean_cell)
 df_master["DOB"] = df_master["DOB"].map(normalize_dob)
 df_master = df_master.loc[~df_master[REQUIRED_MASTER_COLUMNS].eq("").all(axis=1)].copy().reset_index(drop=True)
-master_error = "มีข้อมูลว่าง" if df_master[REQUIRED_MASTER_COLUMNS].eq("").any(axis=None) else ("ชื่อซ้ำ" if df_master["Name"].duplicated().any() else "")
+has_empty_master = df_master[REQUIRED_MASTER_COLUMNS].eq("").any(axis=None)
+df_master["Name"] = df_master.apply(
+    lambda r: f"{r['Name']}#{r['Year']} {r['Dept']}" if (r["Name"] and r["Year"] and r["Dept"]) else r["Name"],
+    axis=1,
+)
+dup_names = df_master.loc[df_master["Name"].duplicated(), "Name"].unique().tolist()
+master_error = "มีข้อมูลว่าง" if has_empty_master else (f"ชื่อซ้ำ: {', '.join(dup_names)}" if dup_names else "")
 
 df_result = pd.DataFrame(columns=RESULT_COLUMNS + ["_sheet_row"])
 if not df_result_raw.empty and set(RESULT_COLUMNS).issubset(df_result_raw.columns):
@@ -267,7 +273,7 @@ if not df_result_raw.empty and set(RESULT_COLUMNS).issubset(df_result_raw.column
 
 result_exists = not df_result.empty
 name_to_label = {row["Name"]: display_label(row) for _, row in df_master.iterrows()}
-master_profile_lookup = df_master.set_index("Name").to_dict(orient="index")
+master_profile_lookup = df_master.drop_duplicates(subset=["Name"]).set_index("Name").to_dict(orient="index")
 
 # =========================================================
 # UI TABS
