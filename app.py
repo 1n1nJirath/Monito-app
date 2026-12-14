@@ -421,19 +421,49 @@ with tab_admin:
 
                 st.markdown("##### 🚫 ห้ามคู่ (ห้ามได้)")
                 if st.session_state.blocked_pairs:
+                    existing_block_set = {(b["giver"], b["target"]) for b in st.session_state.blocked_pairs}
+                    seen_blocks = set()
                     for i, block in enumerate(st.session_state.blocked_pairs):
+                        g, t = block["giver"], block["target"]
+                        if (g, t) in seen_blocks:
+                            continue
+                        is_mutual = (t, g) in existing_block_set
+                        seen_blocks.add((g, t))
+                        if is_mutual:
+                            seen_blocks.add((t, g))
                         c1, c2, c3 = st.columns([4, 4, 2])
-                        c1.write(f"**{name_to_label.get(block['giver'], block['giver'])}** ❌")
-                        c2.write(f"**{name_to_label.get(block['target'], block['target'])}**")
-                        if c3.button("ลบ", key=f"del_block_{i}"): st.session_state.blocked_pairs.pop(i); st.rerun()
+                        c1.write(f"**{name_to_label.get(g, g)}** {'↔️ ❌' if is_mutual else '❌'}")
+                        c2.write(f"**{name_to_label.get(t, t)}**")
+                        if c3.button("ลบ", key=f"del_block_{i}"):
+                            remove_set = {(g, t), (t, g)} if is_mutual else {(g, t)}
+                            st.session_state.blocked_pairs = [
+                                b for b in st.session_state.blocked_pairs
+                                if (b["giver"], b["target"]) not in remove_set
+                            ]
+                            st.rerun()
                 with st.expander("➖ เพิ่มห้ามคู่"):
                     col1, col2 = st.columns(2)
                     with col1: b_giver = st.selectbox("ผู้จับ", [""] + df_master["Name"].tolist(), format_func=lambda x: name_to_label.get(x, x) if x else "-- เลือกผู้จับ --", key="block_g")
                     with col2: b_target = st.selectbox("ห้ามจับได้ใคร", [""] + df_master["Name"].tolist(), format_func=lambda x: name_to_label.get(x, x) if x else "-- เลือกเป้าหมาย --", key="block_t")
+                    mutual_block = st.checkbox("🔁 ห้ามทั้งสองฝั่ง (ห้าม ก ได้ ข และ ข ได้ ก พร้อมกัน)", value=True, key="block_mutual")
                     if st.button("บันทึกห้ามคู่", use_container_width=True):
                         if not b_giver or not b_target: st.error("เลือกให้ครบ")
                         elif b_giver == b_target: st.error("ระบบห้ามจับตัวเองอยู่แล้ว")
-                        else: st.session_state.blocked_pairs.append({"giver": b_giver, "target": b_target}); st.rerun()
+                        else:
+                            existing_block_set = {(b["giver"], b["target"]) for b in st.session_state.blocked_pairs}
+                            candidates = [{"giver": b_giver, "target": b_target}]
+                            if mutual_block:
+                                candidates.append({"giver": b_target, "target": b_giver})
+                            added = 0
+                            for item in candidates:
+                                if (item["giver"], item["target"]) not in existing_block_set:
+                                    st.session_state.blocked_pairs.append(item)
+                                    existing_block_set.add((item["giver"], item["target"]))
+                                    added += 1
+                            if added == 0:
+                                st.warning("คู่นี้มีอยู่ในรายการห้ามคู่แล้ว")
+                            else:
+                                st.rerun()
 
                 st.markdown("##### 🎭 กฎตามบทบาท (Role-based Soft Rules)")
                 rc1, rc2 = st.columns(2)
