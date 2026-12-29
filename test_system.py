@@ -1,44 +1,51 @@
-import streamlit as st
+import json
+import gspread
 import pandas as pd
-from streamlit_gsheets import GSheetsConnection
-import time
+import streamlit as st
+from google.oauth2.service_account import Credentials
 
-st.set_page_config(page_title="Test Connection", layout="wide")
-st.title("🧪 ระบบทดสอบการเชื่อมต่อ Google Sheets")
+st.set_page_config(page_title="Test Connection (Read-Only)", layout="wide")
+st.title("🧪 ระบบทดสอบการเชื่อมต่อ Google Sheets (Read-Only)")
+
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+]
 
 try:
     SPREADSHEET_URL = str(st.secrets["app"]["spreadsheet_url"]).strip()
     st.info(f"🔗 **URL ที่อ่านได้จาก Secrets:** `{SPREADSHEET_URL}`")
-except Exception as e:
+except Exception:
     st.error("❌ ไม่พบ URL ใน Streamlit Secrets กรุณาตั้งค่า `[app]` และ `spreadsheet_url`")
     st.stop()
 
-if st.button("🚀 เริ่มการทดสอบ (Run Tests)"):
+
+def _get_spreadsheet():
+    raw = None
+    if "connections" in st.secrets and "gsheets" in st.secrets["connections"]:
+        raw = st.secrets["connections"]["gsheets"]
+    elif "gcp_service_account" in st.secrets:
+        raw = st.secrets["gcp_service_account"]
+    elif "service_account" in st.secrets:
+        raw = st.secrets["service_account"]
+    info = json.loads(raw) if isinstance(raw, str) else {k: v for k, v in dict(raw).items() if k != "spreadsheet"}
+    if "private_key" in info:
+        info["private_key"] = str(info["private_key"]).replace("\\n", "\n")
+    creds = Credentials.from_service_account_info(info, scopes=SCOPES)
+    return gspread.authorize(creds).open_by_url(SPREADSHEET_URL)
+
+
+if st.button("🚀 เริ่มการทดสอบแบบ Read-Only"):
     try:
-        conn = st.connection("gsheets", type=GSheetsConnection)
-        
-        # 1. ทดสอบการอ่าน (Read Permission)
-        st.subheader("1. ทดสอบการอ่าน (Read)")
-        try:
-            df_master = conn.read(spreadsheet=SPREADSHEET_URL, worksheet="รายชื่อ", ttl=0)
-            st.success(f"✅ อ่านแท็บ 'รายชื่อ' สำเร็จ (พบข้อมูล {len(df_master)} แถว)")
-            st.dataframe(df_master.head(3))
-        except Exception as e:
-            st.error(f"❌ อ่านแท็บ 'รายชื่อ' ล้มเหลว\n\nรายละเอียด Error: `{type(e).__name__}: {e}`")
+        sh = _get_spreadsheet()
+        titles = [w.title for w in sh.worksheets()]
+        st.success(f"✅ เชื่อมต่อสำเร็จ! พบแท็บ: {', '.join(titles)}")
 
-        # 2. ทดสอบการเขียน (Write Permission)
-        st.subheader("2. ทดสอบการเขียน (Write)")
-        try:
-            # ลองเขียนข้อมูลลงแท็บตั้งค่า
-            test_df = pd.DataFrame([{"Key": "test_write", "Value": f"ทดสอบเมื่อ {time.ctime()}"}])
-            conn.update(spreadsheet=SPREADSHEET_URL, worksheet="ตั้งค่า", data=test_df)
-            st.success("✅ เขียนข้อมูลลงแท็บ 'ตั้งค่า' สำเร็จ (Service Account มีสิทธิ์ Editor)")
-            
-            # อ่านกลับมาดูว่าเขียนลงจริงไหม
-            df_config = conn.read(spreadsheet=SPREADSHEET_URL, worksheet="ตั้งค่า", ttl=0)
-            st.dataframe(df_config)
-        except Exception as e:
-            st.error(f"❌ เขียนข้อมูลล้มเหลว (อาจไม่ได้แชร์สิทธิ์ Editor ให้ Service Account)\n\nรายละเอียด Error: `{type(e).__name__}: {e}`")
-
+        ws_master = sh.worksheet("รายชื่อ")
+        rows = ws_master.get_all_values()
+        if rows:
+            df = pd.DataFrame(rows[1:], columns=rows[0])
+            st.success(f"✅ อ่านแท็บ 'รายชื่อ' สำเร็จ ({len(df)} แถว)")
+            st.dataframe(df.head(3))
     except Exception as e:
-        st.error(f"🚨 เชื่อมต่อ API ล้มเหลว กรุณาเช็ค Service Account JSON ใน Secrets\n\n`{e}`")
+        st.error(f"🚨 เชื่อมต่อล้มเหลว: `{type(e).__name__}: {e}`")
