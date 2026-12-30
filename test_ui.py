@@ -91,7 +91,7 @@ class TestMonitoAuditedApp(unittest.TestCase):
         self.assertNotIn("verified_user", self.mock_st.session_state)
         self.assertNotIn("verified_until", self.mock_st.session_state)
         self.assertEqual(self.mock_st.session_state["player_name_select"], "")
-        self.assertEqual(self.mock_st.session_state["player_dob_input"], "")
+        self.assertIsNone(self.mock_st.session_state["player_dob_input"])
 
     def test_buddy_card_three_boxes_and_long_note(self):
         card = self.app.build_buddy_card_html(
@@ -220,6 +220,13 @@ class TestMonitoAuditedApp(unittest.TestCase):
         self.assertIn("<!DOCTYPE html>", offline)
         self.assertIn("allergy-box", offline)
         self.assertIn("Test Camp", offline)
+
+    def test_compute_year_from_uid(self):
+        self.assertEqual(self.app.compute_year_from_uid("6930000001", academic_year_2d=69), "1")
+        self.assertEqual(self.app.compute_year_from_uid("6830000001", academic_year_2d=69), "2")
+        self.assertEqual(self.app.compute_year_from_uid("6630000001", academic_year_2d=69), "4")
+        self.assertEqual(self.app.compute_year_from_uid("6530000001", academic_year_2d=69), "บัณฑิต")
+        self.assertEqual(self.app.compute_year_from_uid("", academic_year_2d=69), "")
 
 
 if __name__ == "__main__":

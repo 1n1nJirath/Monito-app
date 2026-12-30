@@ -8,7 +8,7 @@ import random
 import re
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import extra_streamlit_components as stx
 import gspread
@@ -37,25 +37,386 @@ st.set_page_config(page_title="Monito System", page_icon="🎁", layout="centere
 st.markdown(
     """
     <style>
-        .stApp, [data-testid="stAppViewContainer"] { background-color: #f4f7f6; color: #1e293b; color-scheme: light; }
-        .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp p, .stApp label, .stApp span, [data-testid="stCaptionContainer"] { color: #1e293b; }
-        .stApp [data-testid="stBaseButton-header"] { color: #1e293b; }
-        div[data-baseweb="select"] > div { background-color: #ffffff; color: #1e293b; border-radius: 8px; }
-        div[data-baseweb="select"] * { color: #1e293b !important; }
-        div[data-testid="stButton"] > button { border-radius: 8px; font-weight: 600; width: 100%; }
-        .status-box { background: #ffffff; color: #1e293b; padding: 20px; border-radius: 12px; border: 1px solid #dcdde1; margin-bottom: 20px; text-align: center; }
-        .status-box h2 { color: #1e293b; }
-        .big-name { font-size: 2.5rem; font-weight: 800; color: #2e86de !important; margin: 10px 0; word-break: break-word; }
-        .allergy-box { background: #fff8e6; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #f39c12; text-align: left; margin-top: 14px; word-break: break-word; overflow-wrap: anywhere; color: #7d4e00 !important; }
-        .allergy-box * { color: #7d4e00 !important; }
-        .fav-box { background: #fff0f5; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #e84393; text-align: left; margin-top: 10px; word-break: break-word; overflow-wrap: anywhere; color: #5b1837 !important; }
-        .fav-box * { color: #5b1837 !important; }
-        .note-box { background: #f0f6ff; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #2e86de; text-align: left; margin-top: 10px; word-break: break-word; overflow-wrap: anywhere; color: #1b3b5f !important; }
-        .note-box * { color: #1b3b5f !important; }
-        .note-scroll-box { background: #ffffff; padding: 12px 14px; border-radius: 8px; border: 1px solid #d0deee; margin-top: 8px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; text-align: left; line-height: 1.6; color: #2c3e50 !important; }
+        :root {
+            --bg-canvas: #f4f7f6;
+            --bg-surface: #ffffff;
+            --bg-subtle: #eef3f2;
+            --text-primary: #1e293b;
+            --text-secondary: #334155;
+            --text-muted: #64748b;
+            --border-subtle: #dbe3e8;
+            --accent-primary: #2e86de;
+            --accent-soft: #eff6ff;
+            --allergy-bg: #fff8e6;
+            --allergy-border: #f39c12;
+            --allergy-text: #7d4e00;
+            --fav-bg: #fff0f5;
+            --fav-border: #e84393;
+            --fav-text: #5b1837;
+            --note-bg: #f0f6ff;
+            --note-border: #2e86de;
+            --note-text: #1b3b5f;
+            --danger: #dc2626;
+            --danger-bg: #fef2f2;
+            --danger-border: #fecaca;
+            --radius-card: 16px;
+            --radius-box: 12px;
+            --radius-control: 10px;
+            --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.03);
+            --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.04);
+        }
+
+        html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+            background-color: var(--bg-canvas) !important;
+            color: var(--text-primary) !important;
+            color-scheme: light !important;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Thai", sans-serif;
+        }
+
+        .block-container {
+            max-width: 760px;
+            padding-top: 1.5rem !important;
+            padding-bottom: 2.5rem !important;
+            padding-left: 1rem !important;
+            padding-right: 1rem !important;
+        }
+
+        .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5,
+        .stApp p, .stApp label, .stApp li,
+        [data-testid="stMarkdownContainer"] p,
+        [data-testid="stWidgetLabel"] p {
+            color: var(--text-primary);
+        }
+
+        .stApp [data-testid="stCaptionContainer"],
+        .stApp [data-testid="stCaptionContainer"] p {
+            color: var(--text-muted) !important;
+            font-size: 0.88rem;
+            line-height: 1.5;
+        }
+
+        .stApp [data-testid="stBaseButton-header"] { color: var(--text-primary) !important; }
+
+        /* Inputs & Selects — crisp light contrast + >=44px touch target */
+        div[data-baseweb="select"] > div {
+            background-color: var(--bg-surface) !important;
+            color: var(--text-primary) !important;
+            border: 1.5px solid var(--border-subtle) !important;
+            border-radius: var(--radius-control) !important;
+            min-height: 44px !important;
+            box-shadow: var(--shadow-sm);
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        div[data-baseweb="select"] > div:focus-within {
+            border-color: var(--accent-primary) !important;
+            box-shadow: 0 0 0 3px rgba(46, 134, 222, 0.14);
+        }
+        div[data-baseweb="select"] * { color: var(--text-primary) !important; }
+
+        div[data-baseweb="input"] > div,
+        div[data-baseweb="textarea"] > div {
+            background-color: var(--bg-surface) !important;
+            border: 1.5px solid var(--border-subtle) !important;
+            border-radius: var(--radius-control) !important;
+            color: var(--text-primary) !important;
+        }
+        div[data-baseweb="input"] input,
+        div[data-baseweb="textarea"] textarea {
+            color: var(--text-primary) !important;
+            -webkit-text-fill-color: var(--text-primary) !important;
+            min-height: 42px;
+        }
+        div[data-baseweb="input"] > div:focus-within,
+        div[data-baseweb="textarea"] > div:focus-within {
+            border-color: var(--accent-primary) !important;
+            box-shadow: 0 0 0 3px rgba(46, 134, 222, 0.14);
+        }
+
+        /* Buttons — >=44px touch targets & subtle purposeful micro-interactions */
+        div[data-testid="stButton"] > button,
+        div[data-testid="stDownloadButton"] > button,
+        div[data-testid="stFormSubmitButton"] > button {
+            min-height: 46px !important;
+            border-radius: var(--radius-control) !important;
+            font-weight: 700 !important;
+            font-size: 0.96rem !important;
+            padding: 0.55rem 1rem !important;
+            border: 1.5px solid var(--border-subtle);
+            box-shadow: var(--shadow-sm);
+            transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+            width: 100%;
+        }
+        div[data-testid="stButton"] > button:not([kind="primary"]),
+        div[data-testid="stDownloadButton"] > button:not([kind="primary"]),
+        div[data-testid="stFormSubmitButton"] > button:not([kind="primary"]) {
+            background-color: var(--bg-surface) !important;
+            color: var(--text-primary) !important;
+        }
+        div[data-testid="stButton"] > button:hover,
+        div[data-testid="stDownloadButton"] > button:hover,
+        div[data-testid="stFormSubmitButton"] > button:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 14px rgba(15, 23, 42, 0.08);
+            border-color: var(--accent-primary);
+        }
+        div[data-testid="stButton"] > button:active,
+        div[data-testid="stDownloadButton"] > button:active,
+        div[data-testid="stFormSubmitButton"] > button:active {
+            transform: translateY(0) scale(0.99);
+        }
+        div[data-testid="stButton"] > button[kind="primary"],
+        div[data-testid="stFormSubmitButton"] > button[kind="primary"] {
+            background-color: var(--accent-primary) !important;
+            border-color: var(--accent-primary) !important;
+            color: #ffffff !important;
+        }
+        div[data-testid="stButton"] > button[kind="primary"] *,
+        div[data-testid="stFormSubmitButton"] > button[kind="primary"] * {
+            color: #ffffff !important;
+        }
+
+        /* Hero Header */
+        .monito-hero {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-top: 5px solid var(--accent-primary);
+            border-radius: var(--radius-card);
+            padding: 18px 20px;
+            margin-bottom: 16px;
+            text-align: center;
+            box-shadow: var(--shadow-sm);
+        }
+        .monito-hero-title {
+            margin: 0;
+            font-size: clamp(1.45rem, 4.8vw, 2.1rem);
+            font-weight: 800;
+            line-height: 1.25;
+            letter-spacing: -0.02em;
+            color: var(--text-primary) !important;
+            word-break: break-word;
+        }
+        .monito-hero-sub {
+            margin: 6px 0 0 0;
+            font-size: 0.9rem;
+            color: var(--text-muted) !important;
+            font-weight: 500;
+        }
+
+        /* Status & Tip Cards */
+        .status-box {
+            background: var(--bg-surface);
+            color: var(--text-primary);
+            padding: 20px;
+            border-radius: var(--radius-card);
+            border: 1px solid var(--border-subtle);
+            box-shadow: var(--shadow-card);
+            margin-bottom: 16px;
+            text-align: center;
+        }
+        .status-box h2 {
+            color: var(--accent-primary) !important;
+            font-size: clamp(1.65rem, 5vw, 2.15rem);
+            font-weight: 800;
+            margin: 6px 0 0 0;
+            line-height: 1.2;
+        }
+        .status-pill {
+            display: inline-block;
+            background: var(--accent-soft);
+            color: var(--accent-primary) !important;
+            font-size: 0.8rem;
+            font-weight: 700;
+            padding: 4px 12px;
+            border-radius: 999px;
+            margin-bottom: 6px;
+            border: 1px solid rgba(46, 134, 222, 0.2);
+        }
+        .tip-banner {
+            background: #f8fafc;
+            border: 1px solid var(--border-subtle);
+            border-left: 4px solid var(--accent-primary);
+            border-radius: 10px;
+            padding: 10px 14px;
+            margin: 0 0 14px 0;
+            font-size: 0.88rem;
+            line-height: 1.5;
+            color: var(--text-secondary) !important;
+        }
+
+        /* Buddy Reveal Card — 3-Box Safety-First Hierarchy */
+        .buddy-card {
+            border: 1.5px solid var(--accent-primary);
+            border-top: 6px solid var(--accent-primary);
+            margin-top: 14px;
+            margin-bottom: 14px;
+        }
+        .buddy-kicker {
+            margin: 0;
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: var(--text-secondary) !important;
+        }
+        .big-name {
+            font-size: clamp(1.85rem, 6vw, 2.45rem);
+            font-weight: 800;
+            color: var(--accent-primary) !important;
+            margin: 8px 0 14px 0;
+            line-height: 1.2;
+            letter-spacing: -0.015em;
+            word-break: break-word;
+        }
+        .allergy-box {
+            background: var(--allergy-bg);
+            padding: 13px 16px;
+            border-radius: var(--radius-box);
+            border: 1.5px solid var(--allergy-border);
+            border-left: 5px solid var(--allergy-border);
+            text-align: left;
+            margin-top: 12px;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+            color: var(--allergy-text) !important;
+            line-height: 1.55;
+        }
+        .allergy-box * { color: var(--allergy-text) !important; }
+        .fav-box {
+            background: var(--fav-bg);
+            padding: 13px 16px;
+            border-radius: var(--radius-box);
+            border: 1.5px solid var(--fav-border);
+            border-left: 5px solid var(--fav-border);
+            text-align: left;
+            margin-top: 10px;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+            color: var(--fav-text) !important;
+            line-height: 1.55;
+        }
+        .fav-box * { color: var(--fav-text) !important; }
+        .note-box {
+            background: var(--note-bg);
+            padding: 13px 16px;
+            border-radius: var(--radius-box);
+            border: 1.5px solid var(--note-border);
+            border-left: 5px solid var(--note-border);
+            text-align: left;
+            margin-top: 10px;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+            color: var(--note-text) !important;
+        }
+        .note-box * { color: var(--note-text) !important; }
+        .box-label {
+            display: block;
+            font-size: 0.92rem;
+            font-weight: 800;
+            margin-bottom: 4px;
+        }
+        .box-content {
+            font-size: 0.98rem;
+            line-height: 1.6;
+        }
+        .note-scroll-box {
+            background: var(--bg-surface);
+            padding: 12px 14px;
+            border-radius: 8px;
+            border: 1px solid #d0deee;
+            margin-top: 8px;
+            max-height: 220px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+            text-align: left;
+            line-height: 1.6;
+            font-size: 0.95rem;
+            color: var(--text-primary) !important;
+        }
+        .privacy-reminder {
+            display: inline-block;
+            background: var(--danger-bg);
+            border: 1px solid var(--danger-border);
+            color: var(--danger) !important;
+            font-size: 0.85rem;
+            font-weight: 600;
+            padding: 6px 12px;
+            border-radius: 999px;
+            margin: 14px 0 0 0;
+        }
+
+        /* Admin Metrics, Tabs & Expanders */
+        [data-testid="stMetric"] {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-box);
+            padding: 12px 14px;
+            box-shadow: var(--shadow-sm);
+        }
+        [data-testid="stMetricLabel"] p {
+            color: var(--text-muted) !important;
+            font-weight: 600 !important;
+            font-size: 0.85rem !important;
+        }
+        [data-testid="stMetricValue"] {
+            color: var(--text-primary) !important;
+            font-weight: 800 !important;
+        }
+        div[data-baseweb="tab-list"] {
+            gap: 6px;
+            background: var(--bg-surface);
+            padding: 6px;
+            border-radius: var(--radius-box);
+            border: 1px solid var(--border-subtle);
+            overflow-x: auto;
+        }
+        button[data-baseweb="tab"] {
+            min-height: 44px !important;
+            border-radius: 8px !important;
+            padding: 0 12px !important;
+            font-weight: 700 !important;
+            color: var(--text-secondary) !important;
+            white-space: nowrap;
+        }
+        button[data-baseweb="tab"][aria-selected="true"] {
+            background: var(--accent-soft) !important;
+            color: var(--accent-primary) !important;
+        }
+        [data-testid="stExpander"] {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-box);
+            overflow: hidden;
+        }
+        [data-testid="stExpander"] summary {
+            min-height: 46px;
+            color: var(--text-primary) !important;
+            font-weight: 700;
+        }
+
+        /* Footer rhythm */
+        .footer-label {
+            text-align: center;
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: var(--text-muted) !important;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            margin: 2px 0 10px 0;
+        }
+
+        /* Form container card */
+        [data-testid="stForm"] {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-card);
+            padding: 18px 18px 14px 18px;
+            box-shadow: var(--shadow-sm);
+        }
+
+        /* Animations */
         @keyframes popReveal {
-            0% { opacity: 0; transform: scale(0.92) translateY(14px); }
-            65% { opacity: 1; transform: scale(1.02) translateY(-3px); }
+            0% { opacity: 0; transform: scale(0.94) translateY(12px); }
+            65% { opacity: 1; transform: scale(1.015) translateY(-2px); }
             100% { opacity: 1; transform: scale(1) translateY(0); }
         }
         @keyframes giftBounce {
@@ -65,6 +426,37 @@ st.markdown(
         }
         .reveal-card { animation: popReveal 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
         .gift-bounce { display: inline-block; animation: giftBounce 1.4s ease-in-out infinite; }
+
+        /* Mobile refinements */
+        @media (max-width: 640px) {
+            .block-container {
+                padding-top: 1rem !important;
+                padding-left: 0.75rem !important;
+                padding-right: 0.75rem !important;
+            }
+            .monito-hero { padding: 14px 14px; }
+            .status-box { padding: 16px; }
+            .allergy-box, .fav-box, .note-box { padding: 12px 13px; }
+            [data-testid="stForm"] { padding: 14px 12px 10px 12px; }
+        }
+
+        /* Respect user motion preferences */
+        @media (prefers-reduced-motion: reduce) {
+            .reveal-card, .gift-bounce {
+                animation: none !important;
+            }
+            div[data-testid="stButton"] > button,
+            div[data-testid="stDownloadButton"] > button,
+            div[data-testid="stFormSubmitButton"] > button,
+            div[data-baseweb="select"] > div {
+                transition: none !important;
+            }
+            div[data-testid="stButton"] > button:hover,
+            div[data-testid="stDownloadButton"] > button:hover,
+            div[data-testid="stFormSubmitButton"] > button:hover {
+                transform: none !important;
+            }
+        }
     </style>
     """,
     unsafe_allow_html=True,
@@ -280,6 +672,8 @@ def clean_cell(value):
 
 
 def normalize_dob(value):
+    if isinstance(value, (date, datetime)):
+        return value.strftime("%d%m%Y")
     text = clean_cell(value)
     return text.zfill(8) if text.isdigit() and 0 < len(text) < 8 else text
 
@@ -354,6 +748,31 @@ def _set_monito_camouflage(hide: bool) -> bool:
         return False
 
 
+YEAR_OPTIONS = ["", "1", "2", "3", "4", "5", "6", "บัณฑิต", "ป.โท/ป.เอก"]
+
+
+def get_current_thai_academic_year() -> int:
+    """คำนวณปีการศึกษาไทย 2 หลัก (เริ่มปีการศึกษาใหม่เดือนสิงหาคม เช่น ส.ค. 2026 = 69)"""
+    now = get_bkk_time()
+    be_2d = (now.year + 543) % 100
+    return be_2d if now.month >= 8 else (be_2d - 1)
+
+
+def compute_year_from_uid(uid: str, academic_year_2d=None) -> str:
+    """คำนวณชั้นปีจากเลขนิสิต 2 ตัวแรก (1-4 ตามเลข, >4 ตั้งเป็น 'บัณฑิต' อัตโนมัติ)"""
+    text = clean_cell(uid)
+    if len(text) < 2 or not text[:2].isdigit():
+        return ""
+    entry_2d = int(text[:2])
+    acad_2d = int(academic_year_2d) if academic_year_2d else get_current_thai_academic_year()
+    year_num = (acad_2d - entry_2d) + 1
+    if year_num < 1:
+        return ""
+    if year_num > 4:
+        return "บัณฑิต"
+    return str(year_num)
+
+
 def _find_exact_result_row(ws, player_name: str) -> int:
     """หาเลขแถวจริงของ player_name จากคอลัมน์ A เพื่อป้องกันการเขียนผิดแถวเมื่อแถวเลื่อน"""
     col_a = ws.col_values(1)
@@ -392,7 +811,7 @@ def clear_player_state():
     st.session_state.pop("verified_user", None)
     st.session_state.pop("verified_until", None)
     st.session_state["player_name_select"] = ""
-    st.session_state["player_dob_input"] = ""
+    st.session_state["player_dob_input"] = None
 
 
 def order_pairs_by_chain(pairs, names_order, start_person="", start_mode="giver"):
@@ -492,17 +911,23 @@ def build_offline_card_html(
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>{html.escape(event_name)}</title>"
         "<style>"
-        "body{font-family:system-ui,-apple-system,sans-serif;background:#f4f7f6;color:#1e293b;padding:20px;max-width:540px;margin:0 auto;}"
-        ".status-box{background:#fff;padding:20px;border-radius:12px;border:1px solid #dcdde1;text-align:center;}"
-        ".big-name{font-size:2rem;font-weight:800;color:#2e86de;margin:10px 0;word-break:break-word;}"
-        ".allergy-box{background:#fff8e6;padding:12px 16px;border-radius:10px;border:1.5px solid #f39c12;text-align:left;margin-top:14px;color:#7d4e00;}"
-        ".fav-box{background:#fff0f5;padding:12px 16px;border-radius:10px;border:1.5px solid #e84393;text-align:left;margin-top:10px;color:#5b1837;}"
-        ".note-box{background:#f0f6ff;padding:12px 16px;border-radius:10px;border:1.5px solid #2e86de;text-align:left;margin-top:10px;color:#1b3b5f;}"
-        ".note-scroll-box{background:#fff;padding:12px 14px;border-radius:8px;border:1px solid #d0deee;margin-top:8px;white-space:pre-wrap;word-break:break-word;line-height:1.6;color:#2c3e50;}"
-        "</style></head><body>"
-        f"<h2 style='text-align:center;'>{html.escape(event_name)}</h2>"
+        "html,body{color-scheme:light;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans Thai',sans-serif;background:#f4f7f6;color:#1e293b;margin:0;padding:18px;}"
+        ".wrap{max-width:520px;margin:0 auto;}"
+        ".hero{background:#fff;border:1px solid #dbe3e8;border-top:5px solid #2e86de;border-radius:14px;padding:14px 16px;text-align:center;margin-bottom:14px;}"
+        ".hero h2{margin:0;font-size:1.35rem;font-weight:800;color:#1e293b;}"
+        ".status-box{background:#fff;padding:20px;border-radius:16px;border:1.5px solid #2e86de;border-top:6px solid #2e86de;text-align:center;box-shadow:0 8px 24px rgba(15,23,42,.06);}"
+        ".buddy-kicker{margin:0;font-size:1rem;font-weight:700;color:#334155;}"
+        ".big-name{font-size:2rem;font-weight:800;color:#2e86de;margin:8px 0 14px 0;line-height:1.2;word-break:break-word;}"
+        ".allergy-box{background:#fff8e6;padding:13px 16px;border-radius:12px;border:1.5px solid #f39c12;border-left:5px solid #f39c12;text-align:left;margin-top:12px;color:#7d4e00;line-height:1.55;}"
+        ".fav-box{background:#fff0f5;padding:13px 16px;border-radius:12px;border:1.5px solid #e84393;border-left:5px solid #e84393;text-align:left;margin-top:10px;color:#5b1837;line-height:1.55;}"
+        ".note-box{background:#f0f6ff;padding:13px 16px;border-radius:12px;border:1.5px solid #2e86de;border-left:5px solid #2e86de;text-align:left;margin-top:10px;color:#1b3b5f;}"
+        ".box-label{display:block;font-size:.92rem;font-weight:800;margin-bottom:4px;}"
+        ".box-content{font-size:.98rem;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}"
+        ".note-scroll-box{background:#fff;padding:12px 14px;border-radius:8px;border:1px solid #d0deee;margin-top:8px;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;line-height:1.6;color:#1e293b;}"
+        "</style></head><body><div class='wrap'>"
+        f"<div class='hero'><h2>{html.escape(event_name)}</h2></div>"
         f"{card_inner}"
-        "</body></html>"
+        "</div></body></html>"
     )
 
 
@@ -528,21 +953,27 @@ def build_buddy_card_html(
         if is_demo
         else f'<span class="gift-bounce">🎁</span> 🎉 {safe_buddy_term}ของคุณคือ...'
     )
-    box_class = "status-box" if is_demo else "status-box reveal-card"
-    footer_html = "" if is_demo else '<p style="color:#e74c3c; font-size:0.9rem; margin-top:14px;">(อย่าลืมซ่อนผลก่อนส่งเครื่องให้คนอื่น)</p>'
+    box_class = "status-box buddy-card" if is_demo else "status-box buddy-card reveal-card"
+    footer_html = (
+        ""
+        if is_demo
+        else '<p class="privacy-reminder">อย่าลืมซ่อนผลก่อนส่งเครื่องให้คนอื่น</p>'
+    )
 
     return (
-        f'<div class="{box_class}" style="border-color:#2e86de;">'
-        f'<p style="margin:0; font-size:1.2rem;">{header_text}</p>'
+        f'<div class="{box_class}">'
+        f'<p class="buddy-kicker">{header_text}</p>'
         f'<div class="big-name">{safe_target_label}</div>'
         '<div class="allergy-box">'
-        f'<p style="margin:0;"><b>{html.escape(food_label)}:</b><br>{safe_food_res}</p>'
+        f'<span class="box-label">{html.escape(food_label)}</span>'
+        f'<div class="box-content">{safe_food_res}</div>'
         '</div>'
         '<div class="fav-box">'
-        f'<p style="margin:0;"><b>{html.escape(fav_label)}:</b><br>{safe_favs}</p>'
+        f'<span class="box-label">{html.escape(fav_label)}</span>'
+        f'<div class="box-content">{safe_favs}</div>'
         '</div>'
         '<div class="note-box">'
-        f'<p style="margin:0;"><b>{html.escape(note_label)}:</b></p>'
+        f'<span class="box-label">{html.escape(note_label)}</span>'
         f'<div class="note-scroll-box">{safe_note}</div>'
         '</div>'
         f'{footer_html}'
@@ -774,12 +1205,19 @@ REGISTRATION_OPEN = cfg.get("registration_open", "TRUE").upper() in {"TRUE", "1"
 
 if THEME_KEY != "forest":
     st.markdown(
-        f"<style>.stApp,[data-testid='stAppViewContainer']{{background-color:{THEME['bg']};}}"
-        f".big-name{{color:{THEME['accent']} !important;}}</style>",
+        f"<style>:root{{--bg-canvas:{THEME['bg']};--accent-primary:{THEME['accent']};}}"
+        f".stApp,[data-testid='stAppViewContainer'],[data-testid='stHeader']{{background-color:{THEME['bg']} !important;}}"
+        f".big-name,.status-box h2{{color:{THEME['accent']} !important;}}</style>",
         unsafe_allow_html=True,
     )
 
-st.title(f"{THEME['left']} {EVENT_NAME} {THEME['right']}")
+st.markdown(
+    f'<div class="monito-hero">'
+    f'<h1 class="monito-hero-title">{THEME["left"]} {html.escape(EVENT_NAME)} {THEME["right"]}</h1>'
+    f'<p class="monito-hero-sub">ระบบสุ่มและเช็ก{html.escape(BUDDY_TERM)}ออนไลน์</p>'
+    f'</div>',
+    unsafe_allow_html=True,
+)
 
 # --- Data Prep (Safe missing-column & duplicate guards) ---
 missing_master_cols = [c for c in REQUIRED_MASTER_COLUMNS if c not in df_raw.columns]
@@ -796,6 +1234,10 @@ else:
     for col in ["Name", "Dept", "Year"] + OPTIONAL_MASTER_COLUMNS:
         df_master[col] = df_master[col].map(clean_cell)
     df_master["DOB"] = df_master["DOB"].map(normalize_dob)
+    df_master["Year"] = df_master.apply(
+        lambda r: r["Year"] or compute_year_from_uid(r["UID"]),
+        axis=1,
+    )
     df_master = df_master.loc[~df_master[REQUIRED_MASTER_COLUMNS].eq("").all(axis=1)].copy().reset_index(drop=True)
     has_empty_master = df_master[REQUIRED_MASTER_COLUMNS].eq("").any(axis=None)
     df_master["Name"] = df_master.apply(
@@ -845,19 +1287,31 @@ if is_register_view:
             rc1, rc2, rc3 = st.columns(3)
             r_name = rc1.text_input("ชื่อเล่น/ชื่อจริง *")
             r_dept = rc2.text_input("ภาควิชา/กลุ่ม *")
-            r_year = rc3.text_input("ชั้นปี/รุ่น *")
+            r_year = rc3.selectbox(
+                "ชั้นปี/รุ่น (ว่าง = คำนวณจากรหัสนิสิต)",
+                options=YEAR_OPTIONS,
+                format_func=lambda v: "คำนวณอัตโนมัติจากรหัสนิสิต" if v == "" else v,
+                key="reg_year_select",
+            )
             rc4, rc5, rc6 = st.columns(3)
-            r_dob = rc4.text_input("วันเกิด DDMMYYYY (8 หลัก) *")
-            r_uid = rc5.text_input("รหัสนิสิต/UID (ไม่บังคับ)")
+            r_dob = rc4.date_input(
+                "วันเกิด (เลือกจากปฏิทิน) *",
+                value=None,
+                min_value=date(1940, 1, 1),
+                max_value=date.today(),
+                format="DD/MM/YYYY",
+                key="reg_dob_input",
+            )
+            r_uid = rc5.text_input("รหัสนิสิต/UID (ใช้คำนวณชั้นปีได้)")
             r_role = rc6.selectbox("บทบาท", ["", "Camper", "Staff"], format_func=lambda v: "-- ไม่ระบุ --" if v == "" else v)
             r_food = st.text_input("ข้อจำกัดด้านอาหาร / สิ่งที่แพ้")
             r_fav = st.text_input("ของที่ชอบ")
             r_note = st.text_area("สิ่งที่อยากบอกโมนิโต้", height=90)
             if st.form_submit_button("✅ ส่งข้อมูลลงทะเบียน", type="primary", use_container_width=True):
-                cn, cd, cy, cdob = clean_cell(r_name), clean_cell(r_dept), clean_cell(r_year), normalize_dob(r_dob)
-                cuid = clean_cell(r_uid)
+                cn, cd, cdob, cuid = clean_cell(r_name), clean_cell(r_dept), normalize_dob(r_dob), clean_cell(r_uid)
+                cy = clean_cell(r_year) or compute_year_from_uid(cuid)
                 if not (cn and cd and cy and cdob):
-                    st.error("กรุณากรอก ชื่อ, ภาควิชา/กลุ่ม, ชั้นปี/รุ่น และวันเกิด ให้ครบถ้วน")
+                    st.error("กรุณากรอก ชื่อ, ภาควิชา/กลุ่ม, วันเกิด และชั้นปี (หรือกรอกรหัสนิสิตให้คำนวณอัตโนมัติ)")
                 elif not re.fullmatch(r"\d{8}", cdob):
                     st.error("วันเกิด (DOB) ต้องเป็นตัวเลข 8 หลัก เช่น 05052003")
                 else:
@@ -978,10 +1432,18 @@ elif not is_admin_view:
         st.error(f"ข้อมูลฐานชื่อมีปัญหา: {master_error}")
     else:
         st.markdown(
-            f'<div class="status-box"><p style="color:#7f8fa6; margin:0;">ระบบเปิดให้ดูผลแล้ว ผู้เข้าร่วมทั้งหมด</p><h2 style="margin:0;">{len(df_result)} คน</h2></div>',
+            f'<div class="status-box">'
+            f'<span class="status-pill">● เปิดให้ดูผลแล้ว</span>'
+            f'<p style="color:#64748b; margin:2px 0 0 0; font-size:0.92rem;">ผู้เข้าร่วมทั้งหมด</p>'
+            f'<h2>{len(df_result)} คน</h2>'
+            f'</div>',
             unsafe_allow_html=True,
         )
-        st.caption("💡 แนะนำให้เปิดลิงก์ผ่านเบราว์เซอร์หลัก (Safari หรือ Chrome) โดยตรง เนื่องจากระบบล็อกการดูผลไว้กับเบราว์เซอร์เครื่องแรกที่เปิด")
+        st.markdown(
+            '<div class="tip-banner">💡 แนะนำให้เปิดลิงก์ผ่านเบราว์เซอร์หลัก (Safari หรือ Chrome) โดยตรง '
+            'เนื่องจากระบบล็อกการดูผลไว้กับเบราว์เซอร์เครื่องแรกที่เปิด</div>',
+            unsafe_allow_html=True,
+        )
 
         result_lookup = df_result.drop_duplicates(subset=["Name"]).set_index("Name").to_dict(orient="index")
         dob_lookup = df_master.drop_duplicates(subset=["Name"]).set_index("Name")["DOB"].to_dict()
@@ -1014,7 +1476,14 @@ elif not is_admin_view:
                 st.error(f"กรอกรหัสผิดเกินกำหนด กรุณารออีก {remain_sec} วินาที หรือติดต่อ Admin")
             else:
                 with st.form("pwd_form", clear_on_submit=True):
-                    pwd = st.text_input("🔑 รหัสผ่าน (วันเกิด DDMMYYYY)", type="password", key="player_dob_input")
+                    pwd = st.date_input(
+                        "🔑 รหัสผ่าน (เลือกวันเกิดจากปฏิทิน)",
+                        value=None,
+                        min_value=date(1940, 1, 1),
+                        max_value=date.today(),
+                        format="DD/MM/YYYY",
+                        key="player_dob_input",
+                    )
                     if st.form_submit_button("👀 ดูผลจับฉลาก"):
                         if normalize_dob(pwd) and hmac.compare_digest(normalize_dob(pwd), dob_lookup.get(selected_name, "")):
                             row_info = result_lookup[selected_name]
@@ -1088,18 +1557,11 @@ elif not is_admin_view:
                 )
                 st.button("🙈 ซ่อนผลและออกจากระบบ", on_click=clear_player_state, use_container_width=True, type="primary")
 
-    st.divider()
-    reg_col, pub_col, adm_col = st.columns([3.3, 3.7, 3.0])
     if REGISTRATION_OPEN and not result_exists:
-        if reg_col.button("📝 ลงทะเบียนเข้าร่วม", key="goto_register_btn"):
+        st.divider()
+        if st.button("📝 ลงทะเบียนเข้าร่วม", key="goto_register_btn", use_container_width=True):
             st.query_params["mode"] = "register"
             st.rerun()
-    if pub_col.button("🌐 โหมดทั่วไป (Public)", key="goto_public_btn"):
-        st.query_params["mode"] = "public"
-        st.rerun()
-    if adm_col.button("🔐 Admin / Host", key="goto_admin_btn"):
-        st.query_params["mode"] = "admin"
-        st.rerun()
 
 # ----------------- VIEW 2: ADMIN -----------------
 else:
@@ -1112,9 +1574,10 @@ else:
     is_auth = st.session_state.get("is_admin", False) and get_bkk_time().timestamp() < st.session_state.get("admin_exp", 0)
 
     if not is_auth:
-        st.warning("กรุณาเข้าสู่ระบบด้วยรหัสผ่านสตาฟ")
+        st.subheader("🔐 เข้าสู่ระบบผู้ดูแล (Admin Console)")
+        st.warning("กรุณาเข้าสู่ระบบด้วยรหัสผ่านสตาฟเพื่อจัดการการสุ่มและรายชื่อ")
         admin_pwd = st.text_input("Admin Password", type="password")
-        if st.button("เข้าสู่ระบบ"):
+        if st.button("เข้าสู่ระบบ", type="primary", use_container_width=True):
             if verify_admin_auth(admin_pwd, cfg):
                 st.session_state.update({"is_admin": True, "admin_exp": get_bkk_time().timestamp() + ADMIN_SESSION_SECONDS})
                 write_log("Admin logged in")
@@ -1535,23 +1998,36 @@ else:
                 ac1, ac2, ac3 = st.columns(3)
                 new_p_name = ac1.text_input("ชื่อเล่น/ชื่อจริง *")
                 new_p_dept = ac2.text_input("ภาควิชา/กลุ่ม *")
-                new_p_year = ac3.text_input("ชั้นปี/รุ่น *")
+                new_p_year = ac3.selectbox(
+                    "ชั้นปี/รุ่น (ว่าง = คำนวณจากรหัสนิสิต)",
+                    options=YEAR_OPTIONS,
+                    format_func=lambda v: "คำนวณอัตโนมัติจากรหัสนิสิต" if v == "" else v,
+                    key="admin_add_year_select",
+                )
                 ac4, ac5, ac6 = st.columns(3)
-                new_p_dob = ac4.text_input("วันเกิด DDMMYYYY (ตัวเลข 8 หลัก) *")
+                new_p_dob = ac4.date_input(
+                    "วันเกิด (เลือกจากปฏิทิน) *",
+                    value=None,
+                    min_value=date(1940, 1, 1),
+                    max_value=date.today(),
+                    format="DD/MM/YYYY",
+                    key="admin_add_dob_input",
+                )
                 new_p_role = ac5.text_input("บทบาท (Staff / Camper)")
-                new_p_uid = ac6.text_input("UID / เลขนิสิต (ไม่บังคับ)")
+                new_p_uid = ac6.text_input("UID / เลขนิสิต (ใช้คำนวณชั้นปีได้)")
                 new_p_food = st.text_input("ข้อจำกัดด้านอาหาร / สิ่งที่แพ้")
                 new_p_fav = st.text_input("ของที่ชอบ")
                 new_p_note = st.text_area("สิ่งที่อยากบอกโมนิโต้", height=80)
                 if st.form_submit_button("💾 บันทึกลงแท็บ 'รายชื่อ'", use_container_width=True):
-                    n_name, n_dept, n_year, n_dob = (
+                    n_name, n_dept, n_dob, n_uid = (
                         clean_cell(new_p_name),
                         clean_cell(new_p_dept),
-                        clean_cell(new_p_year),
                         normalize_dob(new_p_dob),
+                        clean_cell(new_p_uid),
                     )
+                    n_year = clean_cell(new_p_year) or compute_year_from_uid(n_uid)
                     if not (n_name and n_dept and n_year and n_dob):
-                        st.error("กรุณากรอก ชื่อ, ภาควิชา, ชั้นปี และวันเกิด ให้ครบถ้วน")
+                        st.error("กรุณากรอก ชื่อ, ภาควิชา, วันเกิด และชั้นปี (หรือกรอกรหัสนิสิตให้คำนวณอัตโนมัติ)")
                     elif not re.fullmatch(r"\d{8}", n_dob):
                         st.error("รหัสวันเกิด (DOB) ต้องเป็นตัวเลข 8 หลัก (เช่น 05052003)")
                     else:
