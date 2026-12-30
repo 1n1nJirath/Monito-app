@@ -5,3 +5,4 @@ gspread
 google-auth
 gspread-formatting
 extra-streamlit-components
+segno

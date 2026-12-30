@@ -17,13 +17,17 @@ import streamlit as st
 from google.oauth2.service_account import Credentials
 from gspread_formatting import CellFormat, Color, TextFormat, format_cell_range
 
+try:
+    import segno
+except ImportError:
+    segno = None
+
 # =========================================================
 # Monito System - General Use + Audited Production Version
 # - Pure gspread + Auto-Retry/Reconnect + Caching
-# - แยกหน้า Player กับ Admin (?mode=admin)
-# - การ์ดบัดดี้ 3 กล่อง + Escape HTML + Scrollable Note
-# - กฎสุ่มตามบทบาท (Role) + Mutual Block + Chain Ordering
-# - ตัด/แทรกคนเข้าวงกลางคัน (Circle Splice / Insert) + Backup Restore
+# - แยกหน้า Player / Register (?mode=register) / Public (?mode=public) / Admin (?mode=admin)
+# - การ์ดบัดดี้ 3 กล่อง + Reveal Animation + Offline Card Download
+# - QR Code Generator + Theme Presets + History (UID & Group_ID)
 # =========================================================
 
 logger = logging.getLogger("monito")
@@ -49,6 +53,18 @@ st.markdown(
         .note-box { background: #f0f6ff; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #2e86de; text-align: left; margin-top: 10px; word-break: break-word; overflow-wrap: anywhere; color: #1b3b5f !important; }
         .note-box * { color: #1b3b5f !important; }
         .note-scroll-box { background: #ffffff; padding: 12px 14px; border-radius: 8px; border: 1px solid #d0deee; margin-top: 8px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; text-align: left; line-height: 1.6; color: #2c3e50 !important; }
+        @keyframes popReveal {
+            0% { opacity: 0; transform: scale(0.92) translateY(14px); }
+            65% { opacity: 1; transform: scale(1.02) translateY(-3px); }
+            100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        @keyframes giftBounce {
+            0%, 100% { transform: translateY(0) rotate(0deg); }
+            25% { transform: translateY(-4px) rotate(-3deg); }
+            75% { transform: translateY(-4px) rotate(3deg); }
+        }
+        .reveal-card { animation: popReveal 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+        .gift-bounce { display: inline-block; animation: giftBounce 1.4s ease-in-out infinite; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -57,10 +73,11 @@ st.markdown(
 BKK_TZ = timezone(timedelta(hours=7))
 def get_bkk_time(): return datetime.now(BKK_TZ)
 
-MASTER_SHEET, RESULT_SHEET, CONFIG_SHEET = "รายชื่อ", "ผลจับฉลาก", "ตั้งค่า"
+MASTER_SHEET, RESULT_SHEET, CONFIG_SHEET, HISTORY_SHEET = "รายชื่อ", "ผลจับฉลาก", "ตั้งค่า", "History"
 REQUIRED_MASTER_COLUMNS = ["Name", "Dept", "Year", "DOB"]
-OPTIONAL_MASTER_COLUMNS = ["Role", "Food_Restriction", "Favorites", "Note_To_Monito"]
+OPTIONAL_MASTER_COLUMNS = ["UID", "Role", "Food_Restriction", "Favorites", "Note_To_Monito"]
 RESULT_COLUMNS = ["Name", "Dept", "Year", "Monito", "Viewed_At", "Device_Token"]
+HISTORY_COLUMNS = ["Round_ID", "Group_ID", "Saved_At", "Giver_UID", "Target_UID", "Giver_Name", "Target_Name", "Is_Official"]
 PBKDF2_ITERATIONS = 600_000
 ADMIN_SESSION_SECONDS = 1800
 MAX_DOB_ATTEMPTS = 5
@@ -72,6 +89,7 @@ GSHEETS_SCOPES = [
 
 try:
     SPREADSHEET_URL = str(st.secrets["app"]["spreadsheet_url"]).strip()
+    MASTER_SPREADSHEET_URL = str(st.secrets["app"].get("master_spreadsheet_url", "")).strip() or SPREADSHEET_URL
     BOOTSTRAP_ADMIN_PASSWORD = str(st.secrets.get("ADMIN_BOOTSTRAP_PASSWORD", "")).strip()
 except Exception:
     st.error("ยังไม่ได้ตั้งค่า app.spreadsheet_url ใน Streamlit Secrets")
@@ -116,8 +134,8 @@ def reset_dob_attempts(player_name: str):
 
 # --- Pure gspread Connection, Retry & Cached Readers ---
 @st.cache_resource
-def _get_gspread_spreadsheet():
-    """เปิด Spreadsheet ด้วย gspread และ cache การเชื่อมต่อไว้"""
+def _get_gspread_spreadsheet(spreadsheet_url: str = SPREADSHEET_URL):
+    """เปิด Spreadsheet ด้วย gspread และ cache การเชื่อมต่อไว้ (รองรับแยกไฟล์ Roster/DB)"""
     raw = None
     if "connections" in st.secrets and "gsheets" in st.secrets["connections"]:
         raw = st.secrets["connections"]["gsheets"]
@@ -131,7 +149,7 @@ def _get_gspread_spreadsheet():
     if "private_key" in info:
         info["private_key"] = str(info["private_key"]).replace("\\n", "\n")
     creds = Credentials.from_service_account_info(info, scopes=GSHEETS_SCOPES)
-    return gspread.authorize(creds).open_by_url(SPREADSHEET_URL)
+    return gspread.authorize(creds).open_by_url(spreadsheet_url)
 
 
 def _with_retry(fn, retries=3, base_delay=0.6, clear_resource_fn=None):
@@ -152,9 +170,9 @@ def _with_retry(fn, retries=3, base_delay=0.6, clear_resource_fn=None):
     raise last_err
 
 
-def _read_ws_df(worksheet_name: str) -> pd.DataFrame:
+def _read_ws_df(worksheet_name: str, spreadsheet_url: str = SPREADSHEET_URL) -> pd.DataFrame:
     def _do_read():
-        sh = _get_gspread_spreadsheet()
+        sh = _get_gspread_spreadsheet(spreadsheet_url)
         ws = sh.worksheet(worksheet_name)
         rows = ws.get_all_values()
         if not rows:
@@ -168,13 +186,13 @@ def _read_ws_df(worksheet_name: str) -> pd.DataFrame:
     return _with_retry(_do_read, clear_resource_fn=_get_gspread_spreadsheet.clear)
 
 
-def write_worksheet_df(worksheet_name: str, df: pd.DataFrame):
+def write_worksheet_df(worksheet_name: str, df: pd.DataFrame, spreadsheet_url: str = SPREADSHEET_URL):
     """เขียน DataFrame ลง worksheet ด้วย gspread พร้อม Auto-Retry"""
     clean_df = df.fillna("").astype(str)
     values = [clean_df.columns.tolist()] + clean_df.values.tolist()
 
     def _do_write():
-        sh = _get_gspread_spreadsheet()
+        sh = _get_gspread_spreadsheet(spreadsheet_url)
         try:
             ws = sh.worksheet(worksheet_name)
         except gspread.WorksheetNotFound:
@@ -192,7 +210,7 @@ def write_worksheet_df(worksheet_name: str, df: pd.DataFrame):
 
 @st.cache_data(ttl=300)
 def read_master_cached():
-    return _read_ws_df(MASTER_SHEET)
+    return _read_ws_df(MASTER_SHEET, spreadsheet_url=MASTER_SPREADSHEET_URL)
 
 
 @st.cache_data(ttl=300)
@@ -209,6 +227,20 @@ def read_result_cached():
         return _read_ws_df(RESULT_SHEET)
     except gspread.WorksheetNotFound:
         return pd.DataFrame(columns=RESULT_COLUMNS)
+
+
+@st.cache_data(ttl=120)
+def read_history_cached():
+    try:
+        df_h = _read_ws_df(HISTORY_SHEET)
+        if df_h.empty:
+            return pd.DataFrame(columns=HISTORY_COLUMNS)
+        for c in HISTORY_COLUMNS:
+            if c not in df_h.columns:
+                df_h[c] = ""
+        return df_h[HISTORY_COLUMNS]
+    except gspread.WorksheetNotFound:
+        return pd.DataFrame(columns=HISTORY_COLUMNS)
 
 
 @st.cache_data(ttl=120)
@@ -418,6 +450,62 @@ def format_safe_html(val):
     return html.escape(normalized).replace("\n", "<br>")
 
 
+THEME_PRESETS = {
+    "forest": {"name": "🌲 ค่ายอนุรักษ์ (Forest)", "left": "🌲", "right": "🦉", "bg": "#f4f7f6", "accent": "#2e86de"},
+    "christmas": {"name": "🎄 คริสต์มาส (Christmas)", "left": "🎄", "right": "🎁", "bg": "#fdf6f6", "accent": "#c0392b"},
+    "minimal": {"name": "✨ ออฟฟิศมินิมอล (Minimal)", "left": "✨", "right": "🎁", "bg": "#f5f6fa", "accent": "#4f46e5"},
+}
+
+
+def generate_qr_svg(url: str) -> bytes:
+    """สร้าง QR Code เป็นไฟล์ SVG bytes (ต้องมีแพ็กเกจ segno)"""
+    if segno is None or not url:
+        return b""
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=6, border=2, xmldecl=False)
+    return buf.getvalue()
+
+
+def build_offline_card_html(
+    target_name,
+    label_map,
+    profile_map,
+    event_name="Monito Event",
+    buddy_term="บัดดี้",
+    food_label="⚠️ ข้อจำกัดด้านอาหาร / สิ่งที่แพ้",
+    fav_label="❤️ ของที่ชอบ",
+    note_label="💌 สิ่งที่อยากบอกโมนิโต้",
+):
+    """สร้างไฟล์ HTML การ์ดบัดดี้แบบสมบูรณ์สำหรับดาวน์โหลดเก็บไว้ออฟไลน์"""
+    card_inner = build_buddy_card_html(
+        target_name,
+        label_map,
+        profile_map,
+        is_demo=True,
+        buddy_term=buddy_term,
+        food_label=food_label,
+        fav_label=fav_label,
+        note_label=note_label,
+    ).replace("🧪 [DEMO] ตัวอย่างหน้าจอเมื่อจับได้...", f"🎉 {html.escape(buddy_term)}ของคุณคือ...")
+    return (
+        "<!DOCTYPE html><html lang='th'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>{html.escape(event_name)}</title>"
+        "<style>"
+        "body{font-family:system-ui,-apple-system,sans-serif;background:#f4f7f6;color:#1e293b;padding:20px;max-width:540px;margin:0 auto;}"
+        ".status-box{background:#fff;padding:20px;border-radius:12px;border:1px solid #dcdde1;text-align:center;}"
+        ".big-name{font-size:2rem;font-weight:800;color:#2e86de;margin:10px 0;word-break:break-word;}"
+        ".allergy-box{background:#fff8e6;padding:12px 16px;border-radius:10px;border:1.5px solid #f39c12;text-align:left;margin-top:14px;color:#7d4e00;}"
+        ".fav-box{background:#fff0f5;padding:12px 16px;border-radius:10px;border:1.5px solid #e84393;text-align:left;margin-top:10px;color:#5b1837;}"
+        ".note-box{background:#f0f6ff;padding:12px 16px;border-radius:10px;border:1.5px solid #2e86de;text-align:left;margin-top:10px;color:#1b3b5f;}"
+        ".note-scroll-box{background:#fff;padding:12px 14px;border-radius:8px;border:1px solid #d0deee;margin-top:8px;white-space:pre-wrap;word-break:break-word;line-height:1.6;color:#2c3e50;}"
+        "</style></head><body>"
+        f"<h2 style='text-align:center;'>{html.escape(event_name)}</h2>"
+        f"{card_inner}"
+        "</body></html>"
+    )
+
+
 def build_buddy_card_html(
     target_name,
     label_map,
@@ -428,18 +516,23 @@ def build_buddy_card_html(
     fav_label="❤️ ของที่ชอบ",
     note_label="💌 สิ่งที่อยากบอกโมนิโต้",
 ):
-    """สร้าง HTML การ์ดข้อมูลบัดดี้แบบแยก 3 กล่อง (ข้อจำกัดอาหาร / ของที่ชอบ / โน้ต)"""
+    """สร้าง HTML การ์ดข้อมูลบัดดี้แบบแยก 3 กล่อง (ข้อจำกัดอาหาร / ของที่ชอบ / โน้ต) พร้อม Reveal Animation"""
     target_profile = profile_map.get(target_name, {})
     safe_target_label = html.escape(label_map.get(target_name, target_name))
     safe_buddy_term = html.escape(buddy_term)
     safe_food_res = format_safe_html(target_profile.get("Food_Restriction"))
     safe_favs = format_safe_html(target_profile.get("Favorites"))
     safe_note = format_safe_html(target_profile.get("Note_To_Monito"))
-    header_text = "🧪 [DEMO] ตัวอย่างหน้าจอเมื่อจับได้..." if is_demo else f"🎉 {safe_buddy_term}ของคุณคือ..."
+    header_text = (
+        "🧪 [DEMO] ตัวอย่างหน้าจอเมื่อจับได้..."
+        if is_demo
+        else f'<span class="gift-bounce">🎁</span> 🎉 {safe_buddy_term}ของคุณคือ...'
+    )
+    box_class = "status-box" if is_demo else "status-box reveal-card"
     footer_html = "" if is_demo else '<p style="color:#e74c3c; font-size:0.9rem; margin-top:14px;">(อย่าลืมซ่อนผลก่อนส่งเครื่องให้คนอื่น)</p>'
 
     return (
-        '<div class="status-box" style="border-color:#2e86de;">'
+        f'<div class="{box_class}" style="border-color:#2e86de;">'
         f'<p style="margin:0; font-size:1.2rem;">{header_text}</p>'
         f'<div class="big-name">{safe_target_label}</div>'
         '<div class="allergy-box">'
@@ -504,15 +597,189 @@ def insert_into_cycle(df_res, new_person, after_giver):
     return df_out, old_target, giver_had_viewed
 
 
+def build_history_pair_checker(df_history, group_id="", official_only=True):
+    """สร้างชุดคู่ที่เคยจับได้จากแท็บ History แยกตาม Group_ID (รองรับเทียบด้วย UID ก่อน แล้ว fallback เป็น Name)"""
+    uid_pairs = set()
+    name_pairs = set()
+    if df_history is None or df_history.empty:
+        return uid_pairs, name_pairs
+    g_filter = clean_cell(group_id)
+    for _, row in df_history.iterrows():
+        if g_filter and clean_cell(row.get("Group_ID", "")) != g_filter:
+            continue
+        if official_only and clean_cell(row.get("Is_Official", "")).upper() not in {"TRUE", "1", "YES"}:
+            continue
+        gu = clean_cell(row.get("Giver_UID", ""))
+        tu = clean_cell(row.get("Target_UID", ""))
+        gn = clean_cell(row.get("Giver_Name", ""))
+        tn = clean_cell(row.get("Target_Name", ""))
+        if gu and tu:
+            uid_pairs.add((gu, tu))
+        if gn and tn:
+            name_pairs.add((gn, tn))
+    return uid_pairs, name_pairs
+
+
+def is_pair_in_history(g_name, t_name, uid_map, hist_uid_pairs, hist_name_pairs):
+    """ตรวจสอบคู่ (g, t) ว่าซ้ำประวัติหรือไม่: ถ้ามี UID ทั้งคู่ใช้ UID, ไม่มีใช้ Name"""
+    gu = clean_cell(uid_map.get(g_name, "")) if uid_map else ""
+    tu = clean_cell(uid_map.get(t_name, "")) if uid_map else ""
+    if gu and tu and hist_uid_pairs:
+        if (gu, tu) in hist_uid_pairs:
+            return True
+        return False
+    return (g_name, t_name) in hist_name_pairs
+
+
+def run_hamiltonian_draw(
+    names,
+    locked_pairs=None,
+    blocked_pairs=None,
+    num_circles=1,
+    role_map=None,
+    forbid_camper_camper=False,
+    forbid_staff_staff=False,
+    uid_map=None,
+    hist_uid_pairs=None,
+    hist_name_pairs=None,
+    max_attempts=2000,
+):
+    """สุ่มจับคู่แบบวงปิด Hamiltonian Cycle พร้อม Hard/Soft Constraints (Role + History)"""
+    name_set = set(names)
+    role_map = role_map or {}
+    uid_map = uid_map or {}
+    hist_uid_pairs = hist_uid_pairs or set()
+    hist_name_pairs = hist_name_pairs or set()
+
+    locked_dict = {
+        p["giver"]: p["target"]
+        for p in (locked_pairs or [])
+        if p["giver"] in name_set and p["target"] in name_set
+    }
+    blocked_set = {
+        (p["giver"], p["target"])
+        for p in (blocked_pairs or [])
+        if p["giver"] in name_set and p["target"] in name_set
+    }
+    if set(locked_dict.items()) & blocked_set:
+        raise ValueError("พบกฎล็อกคู่ที่ขัดแย้งกับกฎห้ามคู่ กรุณาลบกฎที่ขัดแย้งออกก่อน")
+
+    next_node = locked_dict.copy()
+    in_degree = {n: 0 for n in names}
+    for _, t in next_node.items():
+        in_degree[t] += 1
+
+    paths, visited, forced_cycles = [], set(), []
+    for n in names:
+        if in_degree[n] == 0:
+            p_list, curr = [], n
+            while curr is not None:
+                p_list.append(curr)
+                visited.add(curr)
+                curr = next_node.get(curr)
+            paths.append(p_list)
+    for n in names:
+        if n not in visited:
+            p_list, curr = [], n
+            while curr not in visited:
+                p_list.append(curr)
+                visited.add(curr)
+                curr = next_node.get(curr)
+            forced_cycles.append(p_list)
+
+    if any(len(c) < 3 for c in forced_cycles):
+        raise ValueError("กฎล็อกคู่ทำให้เกิดวงปิดที่มีสมาชิกน้อยกว่า 3 คน (จับสลับกันเอง) กรุณาแก้ไขกฎล็อกคู่")
+
+    remaining_circles = num_circles - len(forced_cycles)
+    if remaining_circles < 0 or (remaining_circles == 0 and len(paths) > 0) or remaining_circles > len(paths):
+        raise ValueError("จำนวนวงที่เลือกไม่สอดคล้องกับจำนวนวงปิดที่ถูกล็อกคู่ไว้ กรุณาปรับจำนวนวงหรือลดกฎล็อกคู่")
+
+    def _score_violations(cand):
+        rv, hv = 0, 0
+        for g_n, t_n in cand.items():
+            if forbid_camper_camper or forbid_staff_staff:
+                gr, tr = role_map.get(g_n, ""), role_map.get(t_n, "")
+                if forbid_camper_camper and gr == "camper" and tr == "camper":
+                    rv += 1
+                if forbid_staff_staff and gr == "staff" and tr == "staff":
+                    rv += 1
+            if (hist_uid_pairs or hist_name_pairs) and is_pair_in_history(g_n, t_n, uid_map, hist_uid_pairs, hist_name_pairs):
+                hv += 1
+        return rv, hv
+
+    if remaining_circles == 0 and len(paths) == 0:
+        temp_pairs = {}
+        for c in forced_cycles:
+            for i in range(len(c)):
+                temp_pairs[c[i]] = c[(i + 1) % len(c)]
+        rv, hv = _score_violations(temp_pairs)
+        return temp_pairs, rv, hv
+
+    best_pairs = None
+    best_total = float("inf")
+    best_rv, best_hv = 0, 0
+    for _ in range(max_attempts):
+        random.SystemRandom().shuffle(paths)
+        groups = [[] for _ in range(remaining_circles)]
+        for idx, p in enumerate(paths):
+            groups[idx % remaining_circles].append(p)
+
+        temp_pairs = {}
+        for c in forced_cycles:
+            for i in range(len(c)):
+                temp_pairs[c[i]] = c[(i + 1) % len(c)]
+
+        is_invalid = False
+        for g in groups:
+            if not g:
+                continue
+            if sum(len(p) for p in g) < 3:
+                is_invalid = True
+                break
+            for i in range(len(g)):
+                curr_path, next_path = g[i], g[(i + 1) % len(g)]
+                for j in range(len(curr_path) - 1):
+                    temp_pairs[curr_path[j]] = curr_path[j + 1]
+                if (curr_path[-1], next_path[0]) in blocked_set:
+                    is_invalid = True
+                    break
+                temp_pairs[curr_path[-1]] = next_path[0]
+            if is_invalid:
+                break
+
+        if not is_invalid:
+            rv, hv = _score_violations(temp_pairs)
+            if rv + hv < best_total:
+                best_total = rv + hv
+                best_pairs, best_rv, best_hv = temp_pairs, rv, hv
+            if best_total == 0:
+                break
+
+    if not best_pairs:
+        raise ValueError("หาการจับคู่ไม่พบ! เงื่อนไขขัดแย้งกันเกินไป กรุณาลดกฎลง")
+    return best_pairs, best_rv, best_hv
+
+
 # --- Event Settings ---
 cfg = config_values(df_config)
 EVENT_NAME = cfg.get("event_name", "Monito AnurakSciCU")
+GROUP_ID = cfg.get("group_id", "default")
 BUDDY_TERM = cfg.get("buddy_term", "บัดดี้")
 FOOD_LABEL = cfg.get("food_label", "⚠️ ข้อจำกัดด้านอาหาร / สิ่งที่แพ้")
 FAV_LABEL = cfg.get("fav_label", "❤️ ของที่ชอบ")
 NOTE_LABEL = cfg.get("note_label", "💌 สิ่งที่อยากบอกโมนิโต้")
+THEME_KEY = cfg.get("theme_preset", "forest")
+THEME = THEME_PRESETS.get(THEME_KEY, THEME_PRESETS["forest"])
+REGISTRATION_OPEN = cfg.get("registration_open", "TRUE").upper() in {"TRUE", "1", "YES"}
 
-st.title(f"🌲 {EVENT_NAME} 🦉")
+if THEME_KEY != "forest":
+    st.markdown(
+        f"<style>.stApp,[data-testid='stAppViewContainer']{{background-color:{THEME['bg']};}}"
+        f".big-name{{color:{THEME['accent']} !important;}}</style>",
+        unsafe_allow_html=True,
+    )
+
+st.title(f"{THEME['left']} {EVENT_NAME} {THEME['right']}")
 
 # --- Data Prep (Safe missing-column & duplicate guards) ---
 missing_master_cols = [c for c in REQUIRED_MASTER_COLUMNS if c not in df_raw.columns]
@@ -548,15 +815,163 @@ if not df_result_raw.empty and set(RESULT_COLUMNS).issubset(df_result_raw.column
 result_exists = not df_result.empty
 name_to_label = {row["Name"]: display_label(row) for _, row in df_master.iterrows()}
 master_profile_lookup = df_master.drop_duplicates(subset=["Name"]).set_index("Name").to_dict(orient="index")
+uid_map = {row["Name"]: clean_cell(row.get("UID", "")) for _, row in df_master.iterrows()}
 
 # =========================================================
-# ROUTING: แยกหน้า Player กับหน้า Admin (?mode=admin)
+# ROUTING: แยกหน้า Player / Register / Public / Admin
 # =========================================================
 _qp = getattr(st, "query_params", {})
-is_admin_view = (str(_qp.get("mode", "")).lower() == "admin")
+_mode = str(_qp.get("mode", "")).lower()
+is_admin_view = (_mode == "admin")
+is_public_view = (_mode == "public")
+is_register_view = (_mode == "register")
+
+# ----------------- VIEW -1: SELF-SERVICE REGISTRATION -----------------
+if is_register_view:
+    _, back_col = st.columns([7, 3])
+    if back_col.button("🏠 กลับหน้าผู้เล่น", key="back_player_from_reg"):
+        if "mode" in st.query_params:
+            del st.query_params["mode"]
+        st.rerun()
+
+    st.subheader(f"📝 ลงทะเบียนเข้าร่วม {EVENT_NAME}")
+    if not REGISTRATION_OPEN:
+        st.warning("ขณะนี้ปิดรับลงทะเบียนแล้ว กรุณาติดต่อ Admin / Host")
+    elif result_exists:
+        st.info("ขณะนี้ได้สุ่มผลการจับฉลากไปแล้ว หากต้องการเข้าร่วมเพิ่มเติมกรุณาติดต่อ Admin")
+    else:
+        st.caption("กรอกข้อมูลของคุณด้านล่าง ข้อมูลจะถูกบันทึกลงฐานข้อมูลกิจกรรมโดยอัตโนมัติ (ช่อง * จำเป็นต้องกรอก)")
+        with st.form("self_register_form", clear_on_submit=True):
+            rc1, rc2, rc3 = st.columns(3)
+            r_name = rc1.text_input("ชื่อเล่น/ชื่อจริง *")
+            r_dept = rc2.text_input("ภาควิชา/กลุ่ม *")
+            r_year = rc3.text_input("ชั้นปี/รุ่น *")
+            rc4, rc5, rc6 = st.columns(3)
+            r_dob = rc4.text_input("วันเกิด DDMMYYYY (8 หลัก) *")
+            r_uid = rc5.text_input("รหัสนิสิต/UID (ไม่บังคับ)")
+            r_role = rc6.selectbox("บทบาท", ["", "Camper", "Staff"], format_func=lambda v: "-- ไม่ระบุ --" if v == "" else v)
+            r_food = st.text_input("ข้อจำกัดด้านอาหาร / สิ่งที่แพ้")
+            r_fav = st.text_input("ของที่ชอบ")
+            r_note = st.text_area("สิ่งที่อยากบอกโมนิโต้", height=90)
+            if st.form_submit_button("✅ ส่งข้อมูลลงทะเบียน", type="primary", use_container_width=True):
+                cn, cd, cy, cdob = clean_cell(r_name), clean_cell(r_dept), clean_cell(r_year), normalize_dob(r_dob)
+                cuid = clean_cell(r_uid)
+                if not (cn and cd and cy and cdob):
+                    st.error("กรุณากรอก ชื่อ, ภาควิชา/กลุ่ม, ชั้นปี/รุ่น และวันเกิด ให้ครบถ้วน")
+                elif not re.fullmatch(r"\d{8}", cdob):
+                    st.error("วันเกิด (DOB) ต้องเป็นตัวเลข 8 หลัก เช่น 05052003")
+                else:
+                    candidate_key = f"{cn}#{cy} {cd}"
+                    existing_uids = {u for u in uid_map.values() if u}
+                    if candidate_key in set(df_master["Name"].tolist()):
+                        st.error(f"ชื่อ '{candidate_key}' ถูกลงทะเบียนไว้แล้ว")
+                    elif cuid and cuid in existing_uids:
+                        st.error(f"UID / รหัสนิสิต '{cuid}' ถูกลงทะเบียนไว้แล้ว")
+                    else:
+                        try:
+                            new_row = {
+                                "Name": cn,
+                                "Dept": cd,
+                                "Year": cy,
+                                "DOB": cdob,
+                                "UID": cuid,
+                                "Role": clean_cell(r_role),
+                                "Food_Restriction": clean_cell(r_food),
+                                "Favorites": clean_cell(r_fav),
+                                "Note_To_Monito": clean_cell(r_note),
+                            }
+                            updated_raw = pd.concat([df_raw, pd.DataFrame([new_row])], ignore_index=True)
+                            write_worksheet_df(MASTER_SHEET, updated_raw, spreadsheet_url=MASTER_SPREADSHEET_URL)
+                            read_master_cached.clear()
+                            write_log(f"Self-registered {candidate_key}")
+                            st.success(f"ลงทะเบียน '{candidate_key}' สำเร็จแล้ว! 🎉")
+                            st.balloons()
+                        except Exception as e:
+                            st.error(f"บันทึกข้อมูลไม่สำเร็จ ({type(e).__name__})")
+
+# ----------------- VIEW 0: PUBLIC USE (Self-Serve / No Setup) -----------------
+elif is_public_view:
+    _, back_col = st.columns([7, 3])
+    if back_col.button("🏠 กลับหน้าผู้เล่น", key="back_player_from_pub"):
+        if "mode" in st.query_params:
+            del st.query_params["mode"]
+        st.rerun()
+
+    st.subheader("🌐 โหมดทั่วไป (Public / สุ่มจับฉลากทันทีโดยไม่ต้องตั้งค่า Sheets)")
+    st.caption("ดาวน์โหลดไฟล์ Template ไปกรอกรายชื่อ แล้วอัปโหลดกลับมาเพื่อสุ่มจับคู่แบบวงปิด (ไม่ยุ่งกับฐานข้อมูลชมรม)")
+
+    tpl_df = pd.DataFrame([
+        {"Name": "สมชาย", "Dept": "Team A", "Year": "1", "Role": "Member", "UID": "001", "Note": "ไม่ทานเผ็ด"},
+        {"Name": "สมหญิง", "Dept": "Team B", "Year": "2", "Role": "Staff", "UID": "002", "Note": "ชอบช็อกโกแลต"},
+        {"Name": "สมปอง", "Dept": "Team A", "Year": "1", "Role": "Member", "UID": "003", "Note": "-"},
+    ])
+    tpl_buf = io.BytesIO()
+    with pd.ExcelWriter(tpl_buf, engine="openpyxl") as writer:
+        tpl_df.to_excel(writer, index=False, sheet_name="Template")
+    st.download_button(
+        "⬇️ 1. ดาวน์โหลดไฟล์ Template (.xlsx)",
+        data=tpl_buf.getvalue(),
+        file_name="Monito_Public_Template.xlsx",
+        use_container_width=True,
+    )
+
+    uploaded = st.file_uploader("📤 2. อัปโหลดไฟล์รายชื่อ (.xlsx หรือ .csv)", type=["xlsx", "csv"], key="pub_upload")
+    if uploaded is not None:
+        try:
+            df_pub = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded)
+            if "Name" not in df_pub.columns:
+                st.error("ไฟล์ต้องมีคอลัมน์ชื่อ 'Name'")
+            else:
+                for c in ["Dept", "Year", "Role", "UID", "Note"]:
+                    if c not in df_pub.columns:
+                        df_pub[c] = ""
+                for c in ["Name", "Dept", "Year", "Role", "UID", "Note"]:
+                    df_pub[c] = df_pub[c].map(clean_cell)
+                df_pub = df_pub.loc[df_pub["Name"] != ""].reset_index(drop=True)
+                pub_names = df_pub["Name"].tolist()
+                if len(pub_names) < 3:
+                    st.warning("ต้องมีรายชื่ออย่างน้อย 3 คนจึงจะสุ่มแบบวงปิดได้")
+                elif len(set(pub_names)) != len(pub_names):
+                    st.error("พบชื่อซ้ำในไฟล์ กรุณาแก้ไขคอลัมน์ Name ให้ไม่ซ้ำกัน")
+                else:
+                    st.success(f"โหลดรายชื่อสำเร็จ: {len(pub_names)} คน")
+                    pc1, pc2 = st.columns(2)
+                    pub_circles = pc1.slider("จำนวนวง", 1, max(1, len(pub_names) // 3), 1, key="pub_circles")
+                    pub_start = pc2.selectbox("เริ่มลำดับจาก", [""] + pub_names, format_func=lambda x: "-- คนแรกในไฟล์ --" if not x else x, key="pub_start")
+                    if st.button("🎲 สุ่มจับคู่ทันที", type="primary", use_container_width=True, key="pub_draw_btn"):
+                        pairs_pub, _, _ = run_hamiltonian_draw(pub_names, num_circles=pub_circles)
+                        chain_pub = order_pairs_by_chain(pairs_pub, pub_names, start_person=pub_start, start_mode="giver")
+                        prof_pub = df_pub.set_index("Name").to_dict(orient="index")
+                        out_rows = [
+                            {
+                                "วงที่": c_no,
+                                "ลำดับ": o_no,
+                                "ผู้จับ (Name)": g,
+                                "จับได้ (Target)": t,
+                                "ทีม/แผนกของเป้าหมาย": prof_pub.get(t, {}).get("Dept", ""),
+                                "หมายเหตุของเป้าหมาย": prof_pub.get(t, {}).get("Note", ""),
+                            }
+                            for c_no, o_no, g, t in chain_pub
+                        ]
+                        st.session_state["pub_draw_result"] = pd.DataFrame(out_rows)
+
+                    if "pub_draw_result" in st.session_state:
+                        res_pub_df = st.session_state["pub_draw_result"]
+                        st.dataframe(res_pub_df, use_container_width=True)
+                        pub_xl = io.BytesIO()
+                        with pd.ExcelWriter(pub_xl, engine="openpyxl") as writer:
+                            res_pub_df.to_excel(writer, index=False, sheet_name="Results")
+                        st.download_button(
+                            "⬇️ ดาวน์โหลดผลลัพธ์ (.xlsx)",
+                            data=pub_xl.getvalue(),
+                            file_name="Monito_Public_Results.xlsx",
+                            use_container_width=True,
+                        )
+        except Exception as e:
+            st.error(f"อ่านไฟล์ไม่สำเร็จ: {type(e).__name__}")
 
 # ----------------- VIEW 1: PLAYER -----------------
-if not is_admin_view:
+elif not is_admin_view:
     if not result_exists:
         st.info(f"ขณะนี้ยังไม่มีผลการจับฉลากในระบบ กรุณารอ Admin ดำเนินการสุ่มสำหรับกิจกรรม {EVENT_NAME}")
     elif master_error:
@@ -654,11 +1069,35 @@ if not is_admin_view:
                     ),
                     unsafe_allow_html=True,
                 )
+                offline_html = build_offline_card_html(
+                    target,
+                    name_to_label,
+                    master_profile_lookup,
+                    event_name=EVENT_NAME,
+                    buddy_term=BUDDY_TERM,
+                    food_label=FOOD_LABEL,
+                    fav_label=FAV_LABEL,
+                    note_label=NOTE_LABEL,
+                )
+                st.download_button(
+                    "💾 บันทึกการ์ดบัดดี้เก็บไว้ออฟไลน์ (.html)",
+                    data=offline_html.encode("utf-8"),
+                    file_name=f"Monito_Buddy_{selected_name}.html",
+                    mime="text/html",
+                    use_container_width=True,
+                )
                 st.button("🙈 ซ่อนผลและออกจากระบบ", on_click=clear_player_state, use_container_width=True, type="primary")
 
     st.divider()
-    _, adm_col = st.columns([7, 3])
-    if adm_col.button("🔐 สำหรับ Admin / Host", key="goto_admin_btn"):
+    reg_col, pub_col, adm_col = st.columns([3.3, 3.7, 3.0])
+    if REGISTRATION_OPEN and not result_exists:
+        if reg_col.button("📝 ลงทะเบียนเข้าร่วม", key="goto_register_btn"):
+            st.query_params["mode"] = "register"
+            st.rerun()
+    if pub_col.button("🌐 โหมดทั่วไป (Public)", key="goto_public_btn"):
+        st.query_params["mode"] = "public"
+        st.rerun()
+    if adm_col.button("🔐 Admin / Host", key="goto_admin_btn"):
         st.query_params["mode"] = "admin"
         st.rerun()
 
@@ -801,10 +1240,15 @@ else:
                             else:
                                 st.rerun()
 
-                st.markdown("##### 🎭 กฎตามบทบาท (Role-based Soft Rules)")
+                st.markdown("##### 🎭 กฎตามบทบาท & ประวัติ (Soft Rules)")
                 rc1, rc2 = st.columns(2)
                 forbid_camper_camper = rc1.checkbox("ห้ามลูกค่ายจับได้ลูกค่ายกันเอง", value=False)
                 forbid_staff_staff = rc2.checkbox("ห้ามสตาฟจับได้สตาฟกันเอง", value=False)
+                avoid_history = st.checkbox(
+                    f"📜 ห้ามจับได้คู่ซ้ำกับประวัติจริงที่ผ่านมา (Group: {GROUP_ID})",
+                    value=False,
+                    key="avoid_history_cb",
+                )
 
                 st.markdown("##### 🔗 การเรียงลำดับผลใน Google Sheet (เรียงตามลำดับการจับ)")
                 oc1, oc2 = st.columns(2)
@@ -827,147 +1271,71 @@ else:
                 if st.button("🎲 เริ่มสุ่มจับคู่", type="primary", use_container_width=True):
                     with st.spinner("กำลังคำนวณและเขียนลง Sheets..."):
                         names = df_master["Name"].tolist()
-                        name_set = set(names)
                         role_map = {row["Name"]: normalize_role(row.get("Role", "")) for _, row in df_master.iterrows()}
-                        locked_dict = {
-                            p["giver"]: p["target"]
-                            for p in st.session_state.locked_pairs
-                            if p["giver"] in name_set and p["target"] in name_set
-                        }
-                        blocked_set = {
-                            (p["giver"], p["target"])
-                            for p in st.session_state.blocked_pairs
-                            if p["giver"] in name_set and p["target"] in name_set
-                        }
-
-                        conflicts = set(locked_dict.items()) & blocked_set
-                        if conflicts:
-                            st.error("พบกฎล็อกคู่ที่ขัดแย้งกับกฎห้ามคู่ กรุณาลบกฎที่ขัดแย้งออกก่อน")
-                        else:
-                            next_node = locked_dict.copy()
-                            in_degree = {n: 0 for n in names}
-                            for g, t in next_node.items():
-                                in_degree[t] += 1
-
-                            paths, visited, forced_cycles = [], set(), []
-                            for n in names:
-                                if in_degree[n] == 0:
-                                    p_list, curr = [], n
-                                    while curr is not None:
-                                        p_list.append(curr)
-                                        visited.add(curr)
-                                        curr = next_node.get(curr)
-                                    paths.append(p_list)
-                            for n in names:
-                                if n not in visited:
-                                    p_list, curr = [], n
-                                    while curr not in visited:
-                                        p_list.append(curr)
-                                        visited.add(curr)
-                                        curr = next_node.get(curr)
-                                    forced_cycles.append(p_list)
-
-                            remaining_circles = num_circles - len(forced_cycles)
+                        hist_uid_pairs, hist_name_pairs = set(), set()
+                        if avoid_history:
+                            df_hist = read_history_cached()
+                            hist_uid_pairs, hist_name_pairs = build_history_pair_checker(
+                                df_hist, group_id=GROUP_ID, official_only=True
+                            )
+                        try:
+                            best_pairs, best_rv, best_hv = run_hamiltonian_draw(
+                                names=names,
+                                locked_pairs=st.session_state.locked_pairs,
+                                blocked_pairs=st.session_state.blocked_pairs,
+                                num_circles=num_circles,
+                                role_map=role_map,
+                                forbid_camper_camper=forbid_camper_camper,
+                                forbid_staff_staff=forbid_staff_staff,
+                                uid_map=uid_map,
+                                hist_uid_pairs=hist_uid_pairs,
+                                hist_name_pairs=hist_name_pairs,
+                            )
+                        except ValueError as e:
+                            st.error(str(e))
                             best_pairs = None
-                            best_violations = float("inf")
 
-                            if any(len(c) < 3 for c in forced_cycles):
-                                st.error("กฎล็อกคู่ทำให้เกิดวงปิดที่มีสมาชิกน้อยกว่า 3 คน (จับสลับกันเอง) กรุณาแก้ไขกฎล็อกคู่")
-                            elif remaining_circles < 0 or (remaining_circles == 0 and len(paths) > 0) or remaining_circles > len(paths):
-                                st.error("จำนวนวงที่เลือกไม่สอดคล้องกับจำนวนวงปิดที่ถูกล็อกคู่ไว้ กรุณาปรับจำนวนวงหรือลดกฎล็อกคู่")
-                            elif remaining_circles == 0 and len(paths) == 0:
-                                temp_pairs = {}
-                                for c in forced_cycles:
-                                    for i in range(len(c)):
-                                        temp_pairs[c[i]] = c[(i + 1) % len(c)]
-                                best_pairs = temp_pairs
-                                best_violations = 0
-                            else:
-                                for _ in range(2000):
-                                    random.SystemRandom().shuffle(paths)
-                                    groups = [[] for _ in range(remaining_circles)]
-                                    for idx, p in enumerate(paths):
-                                        groups[idx % remaining_circles].append(p)
+                        if best_pairs:
+                            chain_rows = order_pairs_by_chain(
+                                best_pairs,
+                                names,
+                                start_person=draw_start_person,
+                                start_mode="target" if "Target" in draw_start_mode else "giver",
+                            )
+                            ordered_givers = [g for _, _, g, _ in chain_rows]
+                            result_to_save = pd.DataFrame([
+                                {
+                                    "Name": g,
+                                    "Dept": master_profile_lookup.get(g, {}).get("Dept", ""),
+                                    "Year": master_profile_lookup.get(g, {}).get("Year", ""),
+                                    "Monito": best_pairs[g],
+                                    "Viewed_At": "",
+                                    "Device_Token": "",
+                                }
+                                for g in ordered_givers
+                            ])
 
-                                    temp_pairs = {}
-                                    for c in forced_cycles:
-                                        for i in range(len(c)):
-                                            temp_pairs[c[i]] = c[(i + 1) % len(c)]
+                            try:
+                                write_worksheet_df(RESULT_SHEET, result_to_save[RESULT_COLUMNS])
+                                camo_ok = _set_monito_camouflage(hide=True)
+                                read_result_cached.clear()
+                                write_log(f"Draw generated successfully. (role_violations={best_rv}, history_repeats={best_hv})")
 
-                                    is_invalid = False
-                                    for g in groups:
-                                        if not g:
-                                            continue
-                                        if sum(len(p) for p in g) < 3:
-                                            is_invalid = True
-                                            break
-                                        for i in range(len(g)):
-                                            curr_path, next_path = g[i], g[(i + 1) % len(g)]
-                                            for j in range(len(curr_path) - 1):
-                                                temp_pairs[curr_path[j]] = curr_path[j + 1]
-                                            if (curr_path[-1], next_path[0]) in blocked_set:
-                                                is_invalid = True
-                                                break
-                                            temp_pairs[curr_path[-1]] = next_path[0]
-                                        if is_invalid:
-                                            break
+                                warnings = []
+                                if best_rv > 0:
+                                    warnings.append(f"⚠️ แหกกฎบทบาท {best_rv} คู่")
+                                if best_hv > 0:
+                                    warnings.append(f"⚠️ ซ้ำประวัติเก่า {best_hv} คู่")
+                                if not camo_ok:
+                                    warnings.append("⚠️ ซ่อนสีตัวอักษรใน Google Sheets ไม่สำเร็จ")
+                                if warnings:
+                                    st.session_state["draw_flash_warning"] = " | ".join(warnings)
 
-                                    if not is_invalid:
-                                        violations = 0
-                                        if forbid_camper_camper or forbid_staff_staff:
-                                            for g_name, t_name in temp_pairs.items():
-                                                g_role, t_role = role_map.get(g_name, ""), role_map.get(t_name, "")
-                                                if forbid_camper_camper and g_role == "camper" and t_role == "camper":
-                                                    violations += 1
-                                                if forbid_staff_staff and g_role == "staff" and t_role == "staff":
-                                                    violations += 1
-                                        if violations < best_violations:
-                                            best_violations = violations
-                                            best_pairs = temp_pairs
-                                        if best_violations == 0:
-                                            break
-
-                            if not best_pairs:
-                                st.error("หาการจับคู่ไม่พบ! เงื่อนไขขัดแย้งกันเกินไป กรุณาลดกฎลง")
-                            else:
-                                chain_rows = order_pairs_by_chain(
-                                    best_pairs,
-                                    names,
-                                    start_person=draw_start_person,
-                                    start_mode="target" if "Target" in draw_start_mode else "giver",
-                                )
-                                ordered_givers = [g for _, _, g, _ in chain_rows]
-                                result_to_save = pd.DataFrame([
-                                    {
-                                        "Name": g,
-                                        "Dept": master_profile_lookup.get(g, {}).get("Dept", ""),
-                                        "Year": master_profile_lookup.get(g, {}).get("Year", ""),
-                                        "Monito": best_pairs[g],
-                                        "Viewed_At": "",
-                                        "Device_Token": "",
-                                    }
-                                    for g in ordered_givers
-                                ])
-
-                                try:
-                                    write_worksheet_df(RESULT_SHEET, result_to_save[RESULT_COLUMNS])
-                                    camo_ok = _set_monito_camouflage(hide=True)
-                                    read_result_cached.clear()
-                                    write_log(f"Draw generated successfully. (role_violations={best_violations})")
-
-                                    warnings = []
-                                    if best_violations > 0:
-                                        warnings.append(f"⚠️ สุ่มสำเร็จแบบ Best-Effort: มีการแหกกฎบทบาทจำนวน {best_violations} คู่")
-                                    if not camo_ok:
-                                        warnings.append("⚠️ บันทึกผลแล้ว แต่ซ่อนสีตัวอักษรใน Google Sheets ไม่สำเร็จ กรุณาตรวจสอบสีคอลัมน์ D")
-                                    if warnings:
-                                        st.session_state["draw_flash_warning"] = " | ".join(warnings)
-
-                                    st.success("สุ่มและบันทึกผลสำเร็จ!")
-                                    time.sleep(1.2)
-                                    st.rerun()
-                                except Exception as e:
-                                    st.error(f"บันทึกผลไม่สำเร็จ ({type(e).__name__})")
+                                st.success("สุ่มและบันทึกผลสำเร็จ!")
+                                time.sleep(1.2)
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"บันทึกผลไม่สำเร็จ ({type(e).__name__})")
 
         # ----- ค้นหาและดูสถานะ -----
         with sub_tab2:
@@ -1097,7 +1465,7 @@ else:
                                 axis=1,
                             )
                             raw_clean = raw_clean.loc[raw_keys != splice_target].copy()
-                            write_worksheet_df(MASTER_SHEET, raw_clean)
+                            write_worksheet_df(MASTER_SHEET, raw_clean, spreadsheet_url=MASTER_SPREADSHEET_URL)
                             read_master_cached.clear()
 
                         read_result_cached.clear()
@@ -1168,9 +1536,10 @@ else:
                 new_p_name = ac1.text_input("ชื่อเล่น/ชื่อจริง *")
                 new_p_dept = ac2.text_input("ภาควิชา/กลุ่ม *")
                 new_p_year = ac3.text_input("ชั้นปี/รุ่น *")
-                ac4, ac5 = st.columns(2)
+                ac4, ac5, ac6 = st.columns(3)
                 new_p_dob = ac4.text_input("วันเกิด DDMMYYYY (ตัวเลข 8 หลัก) *")
                 new_p_role = ac5.text_input("บทบาท (Staff / Camper)")
+                new_p_uid = ac6.text_input("UID / เลขนิสิต (ไม่บังคับ)")
                 new_p_food = st.text_input("ข้อจำกัดด้านอาหาร / สิ่งที่แพ้")
                 new_p_fav = st.text_input("ของที่ชอบ")
                 new_p_note = st.text_area("สิ่งที่อยากบอกโมนิโต้", height=80)
@@ -1196,13 +1565,14 @@ else:
                                     "Dept": n_dept,
                                     "Year": n_year,
                                     "DOB": n_dob,
+                                    "UID": clean_cell(new_p_uid),
                                     "Role": clean_cell(new_p_role),
                                     "Food_Restriction": clean_cell(new_p_food),
                                     "Favorites": clean_cell(new_p_fav),
                                     "Note_To_Monito": clean_cell(new_p_note),
                                 }
                                 updated_raw = pd.concat([df_raw, pd.DataFrame([new_row])], ignore_index=True)
-                                write_worksheet_df(MASTER_SHEET, updated_raw)
+                                write_worksheet_df(MASTER_SHEET, updated_raw, spreadsheet_url=MASTER_SPREADSHEET_URL)
                                 read_master_cached.clear()
                                 write_log(f"Added participant {candidate_key}")
                                 st.success(f"เพิ่ม {candidate_key} ลงแท็บ 'รายชื่อ' สำเร็จ!")
@@ -1270,19 +1640,64 @@ else:
                     file_name=f"Monito_{EVENT_NAME}.xlsx",
                 )
 
-            with st.expander("🎨 ตั้งค่าชื่อกิจกรรม & คำเรียก (General Use)"):
+            with st.expander("📌 บันทึกผลรอบนี้ลงประวัติ (History — กันจับซ้ำข้ามค่าย/รอบ)"):
+                if not result_exists:
+                    st.info("ยังไม่มีผลการจับฉลากในรอบนี้")
+                else:
+                    default_round_id = f"{GROUP_ID}_{get_bkk_time().strftime('%Y%m%d_%H%M')}"
+                    round_id_input = st.text_input("ชื่อรอบ (Round_ID)", value=default_round_id, key="hist_round_id")
+                    hist_is_official = st.checkbox("บันทึกเป็นรอบจริง (Official — รอบเทสไม่ควรติ๊ก)", value=True, key="hist_is_official")
+                    if st.button("📌 บันทึกผลรอบนี้ลงแท็บ History", use_container_width=True):
+                        try:
+                            curr_hist = read_history_cached()
+                            saved_at_str = get_bkk_time().strftime("%d/%m/%Y %H:%M:%S")
+                            new_hist_rows = [
+                                {
+                                    "Round_ID": clean_cell(round_id_input) or default_round_id,
+                                    "Group_ID": GROUP_ID,
+                                    "Saved_At": saved_at_str,
+                                    "Giver_UID": uid_map.get(r["Name"], ""),
+                                    "Target_UID": uid_map.get(r["Monito"], ""),
+                                    "Giver_Name": r["Name"],
+                                    "Target_Name": r["Monito"],
+                                    "Is_Official": "TRUE" if hist_is_official else "FALSE",
+                                }
+                                for _, r in df_result.iterrows()
+                            ]
+                            combined_hist = pd.concat([curr_hist, pd.DataFrame(new_hist_rows)], ignore_index=True)
+                            write_worksheet_df(HISTORY_SHEET, combined_hist[HISTORY_COLUMNS])
+                            read_history_cached.clear()
+                            write_log(f"Saved {len(new_hist_rows)} pairs to History ({round_id_input}, official={hist_is_official})")
+                            st.success(f"บันทึกผล {len(new_hist_rows)} คู่ลงแท็บ History สำเร็จ!")
+                        except Exception as e:
+                            st.error(f"บันทึกประวัติไม่สำเร็จ ({type(e).__name__})")
+
+            with st.expander("🎨 ตั้งค่าชื่อกิจกรรม, ธีม & การรับลงทะเบียน (General Use)"):
                 new_event_name = st.text_input("ชื่อกิจกรรม (event_name)", value=EVENT_NAME, key="cfg_event_name")
+                new_group_id = st.text_input("รหัสกลุ่มสำหรับแยกประวัติ (group_id)", value=GROUP_ID, key="cfg_group_id")
                 new_buddy_term = st.text_input("คำเรียกคู่จับฉลาก (เช่น บัดดี้, Secret Santa, คู่ของขวัญ)", value=BUDDY_TERM, key="cfg_buddy_term")
+                theme_keys = list(THEME_PRESETS.keys())
+                new_theme_key = st.selectbox(
+                    "ธีมสีหน้าเว็บ (theme_preset)",
+                    options=theme_keys,
+                    index=theme_keys.index(THEME_KEY) if THEME_KEY in theme_keys else 0,
+                    format_func=lambda k: THEME_PRESETS[k]["name"],
+                    key="cfg_theme_preset",
+                )
+                new_reg_open = st.checkbox("เปิดรับลงทะเบียนออนไลน์ (?mode=register)", value=REGISTRATION_OPEN, key="cfg_reg_open")
                 if st.button("💾 บันทึกการตั้งค่ากิจกรรม", use_container_width=True):
                     try:
                         curr_cfg_df = _read_ws_df(CONFIG_SHEET)
                         kept_rows = [
                             r for _, r in curr_cfg_df.iterrows()
-                            if clean_cell(r.get("Key")) not in {"event_name", "buddy_term"}
+                            if clean_cell(r.get("Key")) not in {"event_name", "group_id", "buddy_term", "theme_preset", "registration_open"}
                         ]
                         kept_rows.extend([
                             {"Key": "event_name", "Value": clean_cell(new_event_name) or EVENT_NAME},
+                            {"Key": "group_id", "Value": clean_cell(new_group_id) or "default"},
                             {"Key": "buddy_term", "Value": clean_cell(new_buddy_term) or "บัดดี้"},
+                            {"Key": "theme_preset", "Value": new_theme_key},
+                            {"Key": "registration_open", "Value": "TRUE" if new_reg_open else "FALSE"},
                         ])
                         write_worksheet_df(CONFIG_SHEET, pd.DataFrame(kept_rows))
                         read_config_cached.clear()
@@ -1291,6 +1706,26 @@ else:
                         st.rerun()
                     except Exception as e:
                         st.error(f"บันทึกไม่สำเร็จ ({type(e).__name__})")
+
+            with st.expander("📱 สร้าง QR Code สำหรับแชร์ลิงก์หน้างาน"):
+                qr_url_input = st.text_input(
+                    "วาง URL หน้าเว็บที่ต้องการทำ QR Code (เช่น หน้าผู้เล่น หรือเติม ?mode=register)",
+                    value="https://monito-anurakscicu.streamlit.app/",
+                    key="qr_url_input",
+                )
+                if qr_url_input.strip():
+                    svg_bytes = generate_qr_svg(qr_url_input.strip())
+                    if svg_bytes:
+                        st.image(svg_bytes, caption=qr_url_input.strip(), width=240)
+                        st.download_button(
+                            "⬇️ ดาวน์โหลด QR Code (.svg)",
+                            data=svg_bytes,
+                            file_name="Monito_QRCode.svg",
+                            mime="image/svg+xml",
+                            use_container_width=True,
+                        )
+                    else:
+                        st.info("กรุณาติดตั้งแพ็กเกจ segno เพื่อสร้าง QR Code")
 
             with st.expander("♻️ กู้คืนผลจากแท็บ Backup"):
                 try:

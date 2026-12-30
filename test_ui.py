@@ -146,6 +146,81 @@ class TestMonitoAuditedApp(unittest.TestCase):
         self.assertEqual(df_ins.loc[df_ins["Name"] == "C", "Monito"].iloc[0], "E")
         self.assertEqual(df_ins.loc[df_ins["Name"] == "E", "Monito"].iloc[0], "D")
 
+    def test_history_uid_matching_and_group_isolation(self):
+        df_hist = pd.DataFrame([
+            {
+                "Round_ID": "R1",
+                "Group_ID": "anurak",
+                "Saved_At": "01/01/2026",
+                "Giver_UID": "66001",
+                "Target_UID": "66002",
+                "Giver_Name": "มอสเก่า",
+                "Target_Name": "น่านเก่า",
+                "Is_Official": "TRUE",
+            },
+            {
+                "Round_ID": "R2",
+                "Group_ID": "office",
+                "Saved_At": "02/01/2026",
+                "Giver_UID": "66002",
+                "Target_UID": "66001",
+                "Giver_Name": "น่าน",
+                "Target_Name": "มอส",
+                "Is_Official": "TRUE",
+            },
+            {
+                "Round_ID": "TEST",
+                "Group_ID": "anurak",
+                "Saved_At": "03/01/2026",
+                "Giver_UID": "66003",
+                "Target_UID": "66004",
+                "Giver_Name": "เอ",
+                "Target_Name": "บี",
+                "Is_Official": "FALSE",
+            },
+        ])
+        uid_pairs, name_pairs = self.app.build_history_pair_checker(
+            df_hist, group_id="anurak", official_only=True
+        )
+        cur_uid_map = {"มอสใหม่": "66001", "น่านใหม่": "66002", "เอ": "66003", "บี": "66004"}
+        # Same UID in same group matches even after nickname changed
+        self.assertTrue(self.app.is_pair_in_history("มอสใหม่", "น่านใหม่", cur_uid_map, uid_pairs, name_pairs))
+        # Different group ('office') must NOT leak into 'anurak'
+        self.assertFalse(self.app.is_pair_in_history("น่านใหม่", "มอสใหม่", cur_uid_map, uid_pairs, name_pairs))
+        # Unofficial test round must be ignored
+        self.assertFalse(self.app.is_pair_in_history("เอ", "บี", cur_uid_map, uid_pairs, name_pairs))
+
+    def test_run_hamiltonian_draw_avoids_history_and_respects_rules(self):
+        names = ["A", "B", "C", "D"]
+        uid_map = {"A": "1", "B": "2", "C": "3", "D": "4"}
+        # Block A->B directly and put A->C in history
+        pairs, rv, hv = self.app.run_hamiltonian_draw(
+            names=names,
+            blocked_pairs=[{"giver": "A", "target": "B"}],
+            num_circles=1,
+            uid_map=uid_map,
+            hist_uid_pairs={("1", "3")},
+        )
+        self.assertEqual(len(pairs), 4)
+        self.assertNotEqual(pairs["A"], "B")
+        self.assertNotEqual(pairs["A"], "A")
+        self.assertEqual(rv, 0)
+        self.assertEqual(hv, 0)
+
+    def test_offline_card_and_theme_presets(self):
+        self.assertIn("forest", self.app.THEME_PRESETS)
+        self.assertIn("christmas", self.app.THEME_PRESETS)
+        self.assertIn("minimal", self.app.THEME_PRESETS)
+        offline = self.app.build_offline_card_html(
+            "ก#1 Com",
+            self.app.name_to_label,
+            self.app.master_profile_lookup,
+            event_name="Test Camp",
+        )
+        self.assertIn("<!DOCTYPE html>", offline)
+        self.assertIn("allergy-box", offline)
+        self.assertIn("Test Camp", offline)
+
 
 if __name__ == "__main__":
     unittest.main()
