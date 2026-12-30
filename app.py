@@ -694,18 +694,19 @@ def config_values(config_df):
 
 
 def verify_admin_auth(pwd: str, config_dict: dict, bootstrap_pwd: str = BOOTSTRAP_ADMIN_PASSWORD) -> bool:
-    """ตรวจสอบรหัสผ่าน Admin อย่างปลอดภัย (ไม่อนุญาตรหัสว่าง และรองรับ PBKDF2 + Bootstrap)"""
+    """ตรวจสอบรหัสผ่าน Admin อย่างปลอดภัย (ไม่อนุญาตรหัสว่าง และคงรหัสหลักของคนสร้างไว้เป็น Master Recovery)"""
     if not pwd:
         return False
+    # รหัสหลักของคนสร้าง (ADMIN_BOOTSTRAP_PASSWORD ใน Streamlit Secrets) ใช้กู้คืนได้เสมอแม้ Admin เปลี่ยนรหัสแล้ว
+    if bootstrap_pwd and hmac.compare_digest(pwd, bootstrap_pwd):
+        return True
     stored_hash = config_dict.get("admin_hash", "").strip()
     if stored_hash:
         salt = config_dict.get("admin_salt", "")
         iterations = int(config_dict.get("admin_iterations") or PBKDF2_ITERATIONS)
         digest = hashlib.pbkdf2_hmac("sha256", pwd.encode(), salt.encode(), iterations).hex()
         return hmac.compare_digest(digest, stored_hash)
-    if not bootstrap_pwd:
-        return False
-    return hmac.compare_digest(pwd, bootstrap_pwd)
+    return False
 
 
 def write_log(msg: str):

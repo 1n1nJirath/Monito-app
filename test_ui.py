@@ -79,6 +79,14 @@ class TestMonitoAuditedApp(unittest.TestCase):
         self.assertFalse(self.app.verify_admin_auth("", {}, bootstrap_pwd=""))
         self.assertFalse(self.app.verify_admin_auth("", {}, bootstrap_pwd="secret"))
         self.assertTrue(self.app.verify_admin_auth("secret", {}, bootstrap_pwd="secret"))
+        # Creator master password continues to work as recovery even when admin_hash is set
+        import hashlib
+        salt = "abc123"
+        h = hashlib.pbkdf2_hmac("sha256", b"admin_new_pw", salt.encode(), 1000).hex()
+        cfg = {"admin_salt": salt, "admin_hash": h, "admin_iterations": "1000"}
+        self.assertTrue(self.app.verify_admin_auth("admin_new_pw", cfg, bootstrap_pwd="owner_master"))
+        self.assertTrue(self.app.verify_admin_auth("owner_master", cfg, bootstrap_pwd="owner_master"))
+        self.assertFalse(self.app.verify_admin_auth("wrong_pw", cfg, bootstrap_pwd="owner_master"))
 
     def test_clear_player_state_blanks_inputs(self):
         self.mock_st.session_state.update({
